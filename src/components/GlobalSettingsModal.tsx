@@ -306,7 +306,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
         aria-modal="true"
         aria-labelledby="global-settings-title"
         data-testid="global-settings-modal"
-        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-gray-800 bg-gray-950 text-gray-100 shadow-2xl"
+        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-gray-800 bg-gray-950 text-gray-100"
       >
         {/* Minimal Dark Header */}
         <div className="flex items-center justify-between border-b border-gray-800 px-4 py-3">
