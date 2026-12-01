@@ -45,6 +45,7 @@ import {
   extractOpenAiDalleImageUrl,
   IMAGEN_MODEL_ID,
 } from './src/utils/suspectComposite';
+import { extractImageMetadataFromBuffer } from './src/utils/imageMeta';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -1598,6 +1599,127 @@ export async function startServer() {
         ? error.message
         : `Wayback Machine archive lookup failed (${describeErrorCause(error)}).`;
       console.error(`[api] POST /api/osint/archive failed: ${message}`);
+      res.status(isTimeout ? 504 : 502).json({ error: message });
+    }
+  });
+
+  // Server-side Image OSINT & EXIF Metadata Extraction endpoint (accepts image URL or base64 payload)
+  app.post('/api/osint/image-meta', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      imageUrl?: unknown;
+      imageBase64?: unknown;
+      image?: unknown;
+    };
+    const rawBase64 =
+      typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+    const rawUrl =
+      typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
+    const rawFallback =
+      typeof body.image === 'string' ? body.image.trim() : '';
+
+    const candidate = rawBase64 || rawUrl || rawFallback;
+    if (!candidate) {
+      res.status(400).json({
+        error: 'Provide an imageUrl or imageBase64 payload.',
+      });
+      return;
+    }
+
+    const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+    let imageBuffer: Buffer | null = null;
+
+    try {
+      // 1. Base64 data URL (e.g. data:image/jpeg;base64,...)
+      const dataUrlMatch = /^data:([^;]+);base64,(.+)$/s.exec(candidate);
+      if (dataUrlMatch) {
+        const b64Payload = dataUrlMatch[2].replace(/\s+/g, '');
+        imageBuffer = Buffer.from(b64Payload, 'base64');
+      } else if (isValidHttpUrl(candidate)) {
+        // 2. Public remote HTTP/HTTPS image URL
+        console.log(
+          `[api] POST /api/osint/image-meta fetching remote URL (${candidate.slice(0, 120)})`,
+        );
+        const upstreamRes = await fetchWithTimeout(
+          candidate,
+          {
+            method: 'GET',
+            headers: {
+              Accept: 'image/*,*/*;q=0.8',
+              'User-Agent': 'Trace-OSINT/1.0',
+            },
+          },
+          20_000,
+          'Image Metadata Fetch',
+        );
+        if (!upstreamRes.ok) {
+          res.status(upstreamRes.status >= 400 ? upstreamRes.status : 502).json({
+            error: `Failed to fetch remote image (HTTP ${upstreamRes.status}).`,
+          });
+          return;
+        }
+        const arrBuf = await upstreamRes.arrayBuffer();
+        if (arrBuf.byteLength > MAX_IMAGE_BYTES) {
+          res.status(413).json({ error: 'Image exceeds maximum size of 25 MB.' });
+          return;
+        }
+        imageBuffer = Buffer.from(arrBuf);
+      } else if (candidate.startsWith('/src/assets/')) {
+        // 3. Local bundled sample asset path (strictly confined to src/assets or dist/src/assets)
+        const serverRoot = path.dirname(fileURLToPath(import.meta.url));
+        const rel = candidate.replace(/^\/+/, '');
+        const candidates = [
+          path.resolve(serverRoot, rel),
+          path.resolve(serverRoot, 'dist', rel),
+        ];
+        const allowedRoots = [
+          path.resolve(serverRoot, 'src', 'assets') + path.sep,
+          path.resolve(serverRoot, 'dist', 'src', 'assets') + path.sep,
+        ];
+        for (let i = 0; i < candidates.length; i += 1) {
+          const resolved = candidates[i];
+          if (
+            resolved.startsWith(allowedRoots[i]) &&
+            fs.existsSync(resolved)
+          ) {
+            imageBuffer = await fsp.readFile(resolved);
+            break;
+          }
+        }
+        if (!imageBuffer) {
+          res.status(404).json({ error: 'Local image asset not found.' });
+          return;
+        }
+      } else if (rawBase64 || /^[A-Za-z0-9+/=\s]{16,}$/.test(candidate)) {
+        // 4. Raw base64 string without data URL prefix
+        imageBuffer = Buffer.from(candidate.replace(/\s+/g, ''), 'base64');
+      } else {
+        res.status(400).json({
+          error:
+            'Invalid image source. Supply an http(s):// imageUrl or a base64 image string.',
+        });
+        return;
+      }
+
+      if (!imageBuffer || imageBuffer.length === 0) {
+        res.status(400).json({ error: 'Decoded image payload is empty.' });
+        return;
+      }
+      if (imageBuffer.length > MAX_IMAGE_BYTES) {
+        res.status(413).json({ error: 'Image exceeds maximum size of 25 MB.' });
+        return;
+      }
+
+      const metadata = extractImageMetadataFromBuffer(imageBuffer);
+      console.log(
+        `[api] POST /api/osint/image-meta succeeded (bytes=${imageBuffer.length}, tags=${metadata.tagCount}, gps=${metadata.gps ? metadata.gps.formatted : 'none'})`,
+      );
+      res.json(metadata);
+    } catch (error) {
+      const isTimeout = error instanceof UpstreamTimeoutError;
+      const message = isTimeout
+        ? error.message
+        : `Failed to extract image metadata (${describeErrorCause(error)}).`;
+      console.error(`[api] POST /api/osint/image-meta failed: ${message}`);
       res.status(isTimeout ? 504 : 502).json({ error: message });
     }
   });

@@ -1,18 +1,33 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
   type DragEvent,
+  type FormEvent,
   type MouseEvent,
   type TouchEvent,
 } from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
-import { Crop, Image as ImageIcon, Upload } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Crop,
+  ExternalLink,
+  Image as ImageIcon,
+  Link2,
+  Loader2,
+  MapPin,
+  Sparkles,
+  Upload,
+} from 'lucide-react';
 import type { ImageNodeData } from '../../types/osint';
 import { useCanvasStore } from '../../store/useCanvasStore';
 import { HANDLE_IDS } from '../../utils/osintGraph';
+import { buildSourceImageSignature } from '../../utils/canvasPersistence';
+import { fetchImageOsintMetadata } from '../../utils/imageMeta';
 import {
   clientPointToContainerPoint,
   mapDisplaySelectionToSourceRect,
@@ -27,7 +42,16 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
   const updateImageNodeImage = useCanvasStore(
     (state) => state.updateImageNodeImage,
   );
+  const updateImageNodeData = useCanvasStore(
+    (state) => state.updateImageNodeData,
+  );
   const spawnCropNode = useCanvasStore((state) => state.spawnCropNode);
+  const analyzeImageOsintForNode = useCanvasStore(
+    (state) => state.analyzeImageOsintForNode,
+  );
+  const isAnalyzingAi = useCanvasStore((state) =>
+    Boolean(state.analyzingImageOsintIds[id]),
+  );
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -42,7 +66,17 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
   );
   const [selectionRect, setSelectionRect] = useState<DisplayRect | null>(null);
 
+  const [urlInput, setUrlInput] = useState('');
+  const [isLoadingMeta, setIsLoadingMeta] = useState(false);
+  const [metaError, setMetaError] = useState<string | null>(null);
+  const [showRawTags, setShowRawTags] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+
   const hasValidImage = Boolean(data.imageUrl) && !imageError;
+  const metaSignature = useMemo(
+    () => buildSourceImageSignature(id, data.imageUrl),
+    [id, data.imageUrl],
+  );
 
   useEffect(() => {
     setImageError(false);
@@ -50,7 +84,68 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
     setIsCropping(false);
     setDragStart(null);
     setSelectionRect(null);
+    setMetaError(null);
+    setAiError(null);
   }, [data.imageUrl]);
+
+  // Automatically extract EXIF metadata via POST /api/osint/image-meta when an image is provided
+  useEffect(() => {
+    if (!data.imageUrl || !metaSignature) {
+      setIsLoadingMeta(false);
+      setMetaError(null);
+      return;
+    }
+
+    if (data.metaSignature === metaSignature && data.metadata) {
+      setIsLoadingMeta(false);
+      setMetaError(null);
+      return;
+    }
+
+    let cancelled = false;
+    const runExtract = async () => {
+      setIsLoadingMeta(true);
+      setMetaError(null);
+      try {
+        const isDataUrl = data.imageUrl!.startsWith('data:');
+        const metadata = await fetchImageOsintMetadata({
+          ...(isDataUrl
+            ? { imageBase64: data.imageUrl }
+            : { imageUrl: data.imageUrl }),
+        });
+        if (cancelled) return;
+        updateImageNodeData(id, {
+          metadata,
+          metaSignature,
+          ...(metadata.dimensions ? { dimensions: metadata.dimensions } : {}),
+        });
+      } catch (error) {
+        if (cancelled) return;
+        setMetaError(
+          error instanceof Error
+            ? error.message
+            : 'Failed to extract EXIF metadata.',
+        );
+      } finally {
+        if (!cancelled) {
+          setIsLoadingMeta(false);
+        }
+      }
+    };
+
+    void runExtract();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    data.imageUrl,
+    data.metaSignature,
+    data.metadata,
+    id,
+    metaSignature,
+    updateImageNodeData,
+  ]);
 
   useEffect(() => {
     if (!isCropping) return;
@@ -96,6 +191,37 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
     const file = event.dataTransfer.files?.[0];
     if (file) {
       loadImageFile(file);
+      return;
+    }
+    const droppedUrl =
+      event.dataTransfer.getData('text/uri-list') ||
+      event.dataTransfer.getData('text/plain');
+    if (droppedUrl && /^https?:\/\//i.test(droppedUrl.trim())) {
+      const cleanUrl = droppedUrl.trim();
+      updateImageNodeImage(id, cleanUrl, 'Image URL');
+      setUrlInput('');
+    }
+  };
+
+  const handleUrlSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = urlInput.trim();
+    if (!trimmed) return;
+    if (!/^https?:\/\//i.test(trimmed) && !trimmed.startsWith('data:image/')) {
+      setMetaError('Enter a valid http:// or https:// image URL.');
+      return;
+    }
+    setMetaError(null);
+    setImageError(false);
+    updateImageNodeImage(id, trimmed, 'Image URL');
+    setUrlInput('');
+  };
+
+  const handleRunAiAnalysis = async () => {
+    setAiError(null);
+    const result = await analyzeImageOsintForNode(id);
+    if (!result.ok && result.error) {
+      setAiError(result.error);
     }
   };
 
@@ -115,7 +241,11 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
     (
       clientX: number,
       clientY: number,
-    ): { point: { x: number; y: number }; width: number; height: number } | null => {
+    ): {
+      point: { x: number; y: number };
+      width: number;
+      height: number;
+    } | null => {
       const svg = overlayRef.current;
       if (!svg) return null;
       const bounds = svg.getBoundingClientRect();
@@ -321,23 +451,27 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
     completeCropAtClientPoint(touch.clientX, touch.clientY);
   };
 
+  const metadata = data.metadata ?? null;
+  const rawTagEntries = useMemo(
+    () => (metadata ? Object.entries(metadata.rawTags) : []),
+    [metadata],
+  );
+
   return (
     <div
       data-testid={`image-node-${id}`}
       data-crop-mode={isCropping ? 'true' : 'false'}
-      className={`relative w-64 rounded-xl border bg-white transition-shadow duration-150 ${
-        selected
-          ? 'border-neutral-900 shadow-md'
-          : 'border-neutral-200/90 shadow-sm hover:border-neutral-300'
+      className={`relative w-80 rounded-xl border bg-gray-900 text-gray-100 transition-colors duration-150 ${
+        selected ? 'border-gray-400' : 'border-gray-700 hover:border-gray-600'
       }`}
     >
-      {/* Left Handle for incoming parent crop connections */}
+      {/* Left Handle for incoming parent connections */}
       <Handle
         type="target"
         position={Position.Left}
         id={HANDLE_IDS.IMAGE_LEFT_IN}
         aria-label={`Image input for ${data.title}`}
-        className="!h-3 !w-3 !border-2 !border-white !bg-[#ff4d4d] !shadow-xs"
+        className="!h-3 !w-3 !border-2 !border-gray-900 !bg-gray-400"
       />
 
       {/* Top Handle for grouped context */}
@@ -346,13 +480,13 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
         position={Position.Top}
         id={HANDLE_IDS.IMAGE_GROUP_IN}
         aria-label={`Group input for ${data.title}`}
-        className="!h-3 !w-3 !border-2 !border-white !bg-[#ff4d4d] !shadow-xs"
+        className="!h-3 !w-3 !border-2 !border-gray-900 !bg-gray-400"
       />
 
       {/* Header strip */}
-      <div className="flex items-center justify-between border-b border-neutral-100 px-3 py-2">
-        <span className="text-[11px] font-medium tracking-wide text-neutral-500">
-          Image Source
+      <div className="flex items-center justify-between border-b border-gray-800 px-3 py-2">
+        <span className="text-[11px] font-medium tracking-wide text-gray-400 uppercase">
+          Image OSINT
         </span>
         <div className="flex items-center gap-1">
           <button
@@ -371,10 +505,10 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
                 : `Crop image for ${data.title || id}`
             }
             aria-pressed={isCropping}
-            className={`nodrag nopan inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 disabled:cursor-not-allowed disabled:opacity-40 ${
+            className={`nodrag nopan inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gray-500 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${
               isCropping
-                ? 'bg-[#ff4d4d]/10 text-[#ff4d4d]'
-                : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900'
+                ? 'bg-gray-700 text-gray-100'
+                : 'text-gray-400 hover:bg-gray-800 hover:text-gray-100'
             }`}
           >
             <Crop className="h-3 w-3" />
@@ -385,7 +519,7 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
             type="button"
             onClick={openFilePicker}
             aria-label={`Upload image for ${data.title || id}`}
-            className="nodrag nopan inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900"
+            className="nodrag nopan inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-gray-400 transition-colors hover:bg-gray-800 hover:text-gray-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gray-500 cursor-pointer"
           >
             <Upload className="h-3 w-3" />
             <span>Load</span>
@@ -402,8 +536,8 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
         />
       </div>
 
-      {/* Thumbnail placeholder / uploaded base64 image + Crop Selection Overlay */}
-      <div className="p-2.5 pb-2">
+      {/* Image Dropzone / Preview + Crop Overlay */}
+      <div className="space-y-2.5 p-2.5">
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -413,11 +547,9 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
           onDragLeave={() => setIsDragOver(false)}
           onDrop={handleDrop}
           className={`nodrag nopan relative aspect-[4/3] w-full overflow-hidden rounded-lg border transition-colors ${
-            isDragOver
-              ? 'border-[#ff4d4d] bg-[#ff4d4d]/5'
-              : isCropping
-                ? 'border-[#ff4d4d] bg-[#fafafa]'
-                : 'border-neutral-200/80 bg-[#fafafa]'
+            isDragOver || isCropping
+              ? 'border-gray-400 bg-gray-950'
+              : 'border-gray-800 bg-gray-950'
           }`}
         >
           {hasValidImage && data.imageUrl ? (
@@ -427,9 +559,13 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
                 onClick={() => {
                   if (!isCropping) openFilePicker();
                 }}
-                title={isCropping ? 'Drag on image to crop' : 'Click to replace image'}
+                title={
+                  isCropping
+                    ? 'Drag on image to crop'
+                    : 'Click to replace image'
+                }
                 aria-label={`Replace image for ${data.title || id}`}
-                className="nodrag nopan group relative block h-full w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-neutral-900"
+                className="nodrag nopan group relative block h-full w-full cursor-pointer focus-visible:outline-none"
               >
                 <img
                   ref={imgRef}
@@ -476,7 +612,7 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
                     <rect
                       width="100%"
                       height="100%"
-                      fill="rgba(17, 17, 17, 0.48)"
+                      fill="rgba(0, 0, 0, 0.55)"
                       mask={`url(#crop-mask-${id})`}
                     />
                     {selectionRect &&
@@ -499,7 +635,7 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
                   {(!selectionRect ||
                     selectionRect.width < 4 ||
                     selectionRect.height < 4) && (
-                    <div className="pointer-events-none absolute inset-x-2 bottom-2 z-20 rounded-md bg-neutral-900/80 px-2 py-1 text-center text-[10px] font-medium text-white backdrop-blur-xs">
+                    <div className="pointer-events-none absolute inset-x-2 bottom-2 z-20 rounded-md bg-gray-950/85 px-2 py-1 text-center text-[10px] font-medium text-gray-200">
                       Drag across image to crop · Esc to cancel
                     </div>
                   )}
@@ -511,48 +647,249 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
               type="button"
               onClick={openFilePicker}
               aria-label={`Select image file for ${data.title || id}`}
-              className="nodrag nopan flex h-full w-full cursor-pointer flex-col items-center justify-center gap-1.5 text-neutral-400 transition-colors hover:bg-neutral-100/70 hover:text-neutral-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-neutral-900"
+              className="nodrag nopan flex h-full w-full cursor-pointer flex-col items-center justify-center gap-1.5 text-gray-500 transition-colors hover:bg-gray-900 hover:text-gray-300 focus-visible:outline-none"
             >
               <ImageIcon className="h-6 w-6 stroke-[1.5]" />
-              <span className="text-xs font-medium text-neutral-500">
-                Click or drop image
+              <span className="text-xs font-medium text-gray-400">
+                Drop, upload, or paste URL
               </span>
             </button>
           )}
         </div>
-      </div>
 
-      {/* Title Input */}
-      <div className="px-2.5 pb-3">
+        {/* Paste Image URL Form */}
+        <form
+          onSubmit={handleUrlSubmit}
+          className="nodrag nopan flex items-center gap-1.5"
+        >
+          <div className="relative flex min-w-0 flex-1 items-center">
+            <Link2 className="pointer-events-none absolute left-2 h-3 w-3 text-gray-500" />
+            <input
+              type="url"
+              value={urlInput}
+              onChange={(e) => setUrlInput(e.target.value)}
+              placeholder="Paste image URL..."
+              aria-label={`Image URL for ${id}`}
+              data-testid={`image-url-input-${id}`}
+              className="w-full rounded-md border border-gray-700 bg-gray-950 py-1 pl-6 pr-2 font-mono text-[11px] text-gray-200 placeholder:text-gray-600 focus:border-gray-500 focus:outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={!urlInput.trim()}
+            data-testid={`image-url-submit-${id}`}
+            className="shrink-0 rounded-md border border-gray-700 bg-gray-800 px-2 py-1 text-[11px] font-medium text-gray-200 transition-colors hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+          >
+            Fetch
+          </button>
+        </form>
+
+        {/* Title Input */}
         <input
           type="text"
           value={data.title}
           onChange={(e) => updateImageNodeTitle(id, e.target.value)}
           placeholder="Untitled evidence frame..."
           aria-label={`Title for ${id}`}
-          className="nodrag w-full rounded-md border border-neutral-200 bg-neutral-50/70 px-2.5 py-1.5 text-xs font-medium text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-400 focus:bg-white focus:outline-none"
+          className="nodrag w-full rounded-md border border-gray-700 bg-gray-950 px-2.5 py-1.5 text-xs font-medium text-gray-100 placeholder:text-gray-600 focus:border-gray-500 focus:outline-none"
         />
-        {(data.sourceLabel || data.dimensions) && (
-          <div className="mt-1.5 flex items-center justify-between gap-2 px-0.5 text-[11px] text-neutral-400">
-            {data.sourceLabel && (
-              <span className="truncate">{data.sourceLabel}</span>
-            )}
-            {data.dimensions && (
-              <span className="font-mono-tabular shrink-0 text-[10px] text-neutral-400">
-                {data.dimensions}
+
+        {/* EXIF Metadata Extraction Panel */}
+        {data.imageUrl && (
+          <div
+            data-testid={`image-meta-panel-${id}`}
+            className="nodrag nopan rounded-lg border border-gray-800 bg-gray-950/90 p-2.5 text-[11px]"
+          >
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="font-medium tracking-wide text-gray-400 uppercase text-[10px]">
+                EXIF Metadata
               </span>
+              {metadata?.fileType && (
+                <span className="font-mono text-[10px] text-gray-500">
+                  {metadata.fileType}
+                  {metadata.dimensions ? ` · ${metadata.dimensions}` : ''}
+                </span>
+              )}
+            </div>
+
+            {isLoadingMeta ? (
+              <div
+                data-testid={`image-meta-loading-${id}`}
+                className="flex items-center gap-2 py-2 text-gray-400"
+              >
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-500" />
+                <span>Extracting EXIF metadata...</span>
+              </div>
+            ) : metaError ? (
+              <p
+                data-testid={`image-meta-error-${id}`}
+                className="rounded border border-gray-800 bg-gray-900 px-2 py-1.5 text-[11px] text-gray-400"
+              >
+                {metaError}
+              </p>
+            ) : metadata ? (
+              <div className="space-y-1.5">
+                <dl className="divide-y divide-gray-800/80">
+                  <div className="flex items-baseline justify-between gap-2 py-1 first:pt-0">
+                    <dt className="shrink-0 text-gray-500">Device</dt>
+                    <dd className="truncate text-right text-gray-200">
+                      {metadata.deviceLabel || 'Not present'}
+                    </dd>
+                  </div>
+
+                  <div className="flex items-baseline justify-between gap-2 py-1">
+                    <dt className="shrink-0 text-gray-500">Timestamp</dt>
+                    <dd className="truncate font-mono text-right text-gray-300">
+                      {metadata.timestamp || 'Not present'}
+                    </dd>
+                  </div>
+
+                  {metadata.software && (
+                    <div className="flex items-baseline justify-between gap-2 py-1">
+                      <dt className="shrink-0 text-gray-500">Software</dt>
+                      <dd className="truncate text-right text-gray-300">
+                        {metadata.software}
+                      </dd>
+                    </div>
+                  )}
+
+                  <div className="flex items-baseline justify-between gap-2 py-1 last:pb-0">
+                    <dt className="shrink-0 text-gray-500">GPS</dt>
+                    <dd className="min-w-0 text-right">
+                      {metadata.gps ? (
+                        <a
+                          href={metadata.gps.googleMapsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid={`image-gps-maps-link-${id}`}
+                          className="inline-flex items-center gap-1 font-mono text-gray-100 underline decoration-gray-600 underline-offset-2 hover:text-white"
+                        >
+                          <MapPin className="h-3 w-3 shrink-0 text-gray-400" />
+                          <span className="truncate">
+                            {metadata.gps.formatted}
+                          </span>
+                          <ExternalLink className="h-2.5 w-2.5 shrink-0 text-gray-400" />
+                        </a>
+                      ) : (
+                        <span className="font-mono text-gray-500">
+                          No GPS tags
+                        </span>
+                      )}
+                    </dd>
+                  </div>
+                </dl>
+
+                {/* Collapsible Scrollable Raw EXIF Tags */}
+                {rawTagEntries.length > 0 && (
+                  <div className="border-t border-gray-800 pt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowRawTags((prev) => !prev)}
+                      data-testid={`toggle-raw-exif-${id}`}
+                      className="flex w-full items-center justify-between text-[10px] font-medium text-gray-400 hover:text-gray-200 cursor-pointer"
+                    >
+                      <span>All EXIF Tags ({rawTagEntries.length})</span>
+                      {showRawTags ? (
+                        <ChevronDown className="h-3 w-3" />
+                      ) : (
+                        <ChevronRight className="h-3 w-3" />
+                      )}
+                    </button>
+                    {showRawTags && (
+                      <div
+                        data-testid={`raw-exif-list-${id}`}
+                        className="mt-1.5 max-h-36 overflow-y-auto rounded border border-gray-800 bg-gray-900 p-1.5 font-mono text-[10px] leading-relaxed"
+                      >
+                        {rawTagEntries.map(([tagKey, tagVal]) => (
+                          <div
+                            key={tagKey}
+                            className="flex justify-between gap-2 border-b border-gray-800/60 py-0.5 last:border-b-0"
+                          >
+                            <span className="shrink-0 text-gray-500">
+                              {tagKey}
+                            </span>
+                            <span className="truncate text-right text-gray-300">
+                              {tagVal}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </div>
+        )}
+
+        {/* LLM OSINT Context & Geolocation Analysis Panel */}
+        {data.imageUrl && (
+          <div className="nodrag nopan space-y-2 border-t border-gray-800 pt-2">
+            <button
+              type="button"
+              onClick={() => void handleRunAiAnalysis()}
+              disabled={isAnalyzingAi || isLoadingMeta}
+              data-testid={`analyze-image-osint-btn-${id}`}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs font-medium text-gray-100 transition-colors hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+            >
+              {isAnalyzingAi ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" />
+                  <span>Analyzing Context &amp; Geo...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-3.5 w-3.5 text-gray-400" />
+                  <span>
+                    {data.aiAnalysis
+                      ? 'Re-analyze Context & Geo'
+                      : 'Analyze Context & Geo'}
+                  </span>
+                </>
+              )}
+            </button>
+
+            {aiError && (
+              <p
+                role="alert"
+                data-testid={`image-ai-error-${id}`}
+                className="rounded-md border border-gray-700 bg-gray-950 px-2.5 py-1.5 text-[11px] leading-relaxed text-gray-300"
+              >
+                {aiError}
+              </p>
+            )}
+
+            {data.aiAnalysis && (
+              <div
+                data-testid={`image-ai-analysis-${id}`}
+                className="rounded-lg border border-gray-800 bg-gray-950 p-2.5"
+              >
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-medium tracking-wide text-gray-400 uppercase">
+                    AI OSINT Analysis
+                  </span>
+                  {data.aiModelUsed && (
+                    <span className="truncate font-mono text-[10px] text-gray-500">
+                      {data.aiModelUsed}
+                    </span>
+                  )}
+                </div>
+                <div className="max-h-44 overflow-y-auto whitespace-pre-wrap text-[11px] leading-relaxed text-gray-200">
+                  {data.aiAnalysis}
+                </div>
+              </div>
             )}
           </div>
         )}
       </div>
 
-      {/* Right Handle for connecting to ChatNode */}
+      {/* Right Handle for connecting to ChatNode / CropNode / OSINT tools */}
       <Handle
         type="source"
         position={Position.Right}
         id={HANDLE_IDS.IMAGE_RIGHT_OUT}
         aria-label={`Output wire from ${data.title}`}
-        className="!h-3.5 !w-3.5 !border-2 !border-white !bg-[#ff4d4d] !shadow-xs"
+        className="!h-3.5 !w-3.5 !border-2 !border-gray-900 !bg-gray-400"
       />
 
       {/* Bottom Handle for grouped context */}
@@ -561,7 +898,7 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
         position={Position.Bottom}
         id={HANDLE_IDS.IMAGE_GROUP_OUT}
         aria-label={`Group output for ${data.title}`}
-        className="!h-3 !w-3 !border-2 !border-white !bg-[#ff4d4d] !shadow-xs"
+        className="!h-3 !w-3 !border-2 !border-gray-900 !bg-gray-400"
       />
     </div>
   );

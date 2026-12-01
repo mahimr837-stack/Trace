@@ -6,6 +6,7 @@ import type { GeoIntelClue } from '../utils/geoIntel';
 import type { PivotPlatformResult, PivotSource } from '../utils/usernamePivot';
 import type { ShodanHostResult } from '../utils/shodanOsint';
 import type { ArchiveSnapshot } from '../utils/archiveOsint';
+import type { ExtractedImageMetadata } from '../utils/imageMeta';
 
 export interface OsintProject {
   id: string;
@@ -26,6 +27,10 @@ export interface ImageNodeData {
   imageUrl: string | null;
   sourceLabel?: string;
   dimensions?: string;
+  metadata?: ExtractedImageMetadata | null;
+  metaSignature?: string | null;
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
 }
 
 export interface CropNodeData {

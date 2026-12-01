@@ -112,6 +112,7 @@ import {
   saveProjectToServer,
   saveProjectToServerOnUnload,
 } from '../utils/projectApi';
+import { buildImageOsintAnalysisPrompt } from '../utils/imageMeta';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -427,6 +428,7 @@ interface CanvasState {
   providerConfigs: Record<LlmProviderId, { apiKey: string; model: string }>;
   alertMessage: string | null;
   analyzingChatIds: Record<string, boolean>;
+  analyzingImageOsintIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -482,6 +484,7 @@ interface CanvasState {
   addSuspectNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
+  updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
   updateCropNodeTitle: (nodeId: string, title: string) => void;
   updateChatNodeTitle: (nodeId: string, title: string) => void;
   updateChatNodeDraftPrompt: (nodeId: string, draftPrompt: string) => void;
@@ -523,6 +526,9 @@ interface CanvasState {
   }) => { action: 'created' | 'updated'; nodeId: string };
   setEnhanceNodeScale: (nodeId: string, scale: EnhanceScale) => void;
   analyzeChatNode: (chatNodeId: string, prompt: string) => Promise<boolean>;
+  analyzeImageOsintForNode: (
+    imageNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -560,6 +566,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   providerConfigs: initialGlobalSettings.providerConfigs,
   alertMessage: null,
   analyzingChatIds: {},
+  analyzingImageOsintIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1416,6 +1423,25 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             imageUrl,
             sourceLabel: sourceLabel ?? node.data.sourceLabel,
+            metadata: null,
+            metaSignature: null,
+            aiAnalysis: null,
+            aiModelUsed: null,
+          } satisfies ImageNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateImageNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'image') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
           } satisfies ImageNodeData,
         };
       }),
@@ -2358,6 +2384,96 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingChatIds: {
           ...state.analyzingChatIds,
           [chatNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeImageOsintForNode: async (imageNodeId) => {
+    const initialState = get();
+    const imageNode = initialState.nodes.find((n) => n.id === imageNodeId);
+    if (!imageNode || imageNode.data.kind !== 'image') {
+      return { ok: false, error: 'ImageNode not found.' };
+    }
+    if (!imageNode.data.imageUrl) {
+      const msg = 'Load or paste an image before running OSINT analysis.';
+      set({ alertMessage: msg });
+      return { ok: false, error: msg };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+    const canAttachVision = isVisionCapableModel(
+      globalSettings.baseUrl ? 'openai' : activeProvider,
+      resolvedModel,
+    );
+
+    set((state) => ({
+      alertMessage: null,
+      analyzingImageOsintIds: {
+        ...state.analyzingImageOsintIds,
+        [imageNodeId]: true,
+      },
+    }));
+
+    try {
+      const inlineImages: ParsedInlineImage[] = [];
+      if (canAttachVision && imageNode.data.imageUrl) {
+        try {
+          const part = await resolveImageToInlinePart(imageNode.data.imageUrl);
+          if (part) {
+            inlineImages.push(part);
+          }
+        } catch {
+          // If an external URL blocks browser CORS fetch, fall back gracefully to metadata + URL prompt
+        }
+      }
+
+      const promptText = buildImageOsintAnalysisPrompt({
+        title: imageNode.data.title,
+        imageUrl: imageNode.data.imageUrl,
+        metadata: imageNode.data.metadata ?? null,
+        includesVisualImage: inlineImages.length > 0,
+      });
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are an OSINT geolocation and digital forensics analyst. Analyze the supplied EXIF metadata and visual evidence objectively to infer likely location, activity, and context without fabricating certainty.',
+        promptText,
+        images: inlineImages,
+      });
+
+      get().updateImageNodeData(imageNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze image OSINT metadata.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((state) => ({
+        analyzingImageOsintIds: {
+          ...state.analyzingImageOsintIds,
+          [imageNodeId]: false,
         },
       }));
     }

@@ -164,6 +164,33 @@ check(
   `HTTP ${invalidModelsBase[0]}`,
 );
 
+// 3d-ii. Image OSINT EXIF Metadata Extraction (/api/osint/image-meta)
+const imageMetaMissing = await fetch(`${BASE}/api/osint/image-meta`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({}),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/image-meta rejects missing image payload',
+  imageMetaMissing[0] === 400 && typeof imageMetaMissing[1]?.error === 'string',
+  `HTTP ${imageMetaMissing[0]}`,
+);
+
+const samplePngDataUrl =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=';
+const imageMetaOk = await fetch(`${BASE}/api/osint/image-meta`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ imageBase64: samplePngDataUrl }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/image-meta extracts metadata from base64 image',
+  imageMetaOk[0] === 200 &&
+    imageMetaOk[1]?.dimensions === '1 × 1' &&
+    typeof imageMetaOk[1]?.rawTags === 'object',
+  `HTTP ${imageMetaOk[0]}, dims=${imageMetaOk[1]?.dimensions}, tags=${imageMetaOk[1]?.tagCount}`,
+);
+
 // 3e. Local Filesystem Project Persistence (/api/projects/save, /api/projects, /api/projects/:id, DELETE)
 const smokeProjId = `smoke-proj-${Date.now()}`;
 const saveProj = await fetch(`${BASE}/api/projects/save`, {
