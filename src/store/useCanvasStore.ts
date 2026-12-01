@@ -53,6 +53,7 @@ import type {
   GeoNodeData,
   TextNodeData,
   ReportNodeData,
+  SocialNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -183,6 +184,11 @@ import {
   compileReportDossier,
   renderDossierMarkdown,
 } from '../utils/reportDossier';
+import {
+  buildRedditBehaviorPrompt,
+  runBackendRedditIntel,
+  sanitizeRedditUsername,
+} from '../utils/redditIntel';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -520,6 +526,8 @@ interface CanvasState {
   analyzingGeoTerrainIds: Record<string, boolean>;
   extractingTextIds: Record<string, boolean>;
   generatingReportIds: Record<string, boolean>;
+  analyzingSocialIds: Record<string, boolean>;
+  analyzingSocialBehaviorIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -584,6 +592,7 @@ interface CanvasState {
   addGeoNode: (position?: { x: number; y: number }) => void;
   addTextNode: (position?: { x: number; y: number }) => void;
   addReportNode: (position?: { x: number; y: number }) => void;
+  addSocialNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -617,6 +626,7 @@ interface CanvasState {
   updateGeoNodeData: (nodeId: string, patch: Partial<GeoNodeData>) => void;
   updateTextNodeData: (nodeId: string, patch: Partial<TextNodeData>) => void;
   updateReportNodeData: (nodeId: string, patch: Partial<ReportNodeData>) => void;
+  updateSocialNodeData: (nodeId: string, patch: Partial<SocialNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -710,6 +720,12 @@ interface CanvasState {
   generateReportDossierForNode: (
     reportNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runRedditIntelForNode: (
+    socialNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeSocialBehaviorForNode: (
+    socialNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -769,6 +785,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingGeoTerrainIds: {},
   extractingTextIds: {},
   generatingReportIds: {},
+  analyzingSocialIds: {},
+  analyzingSocialBehaviorIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1742,6 +1760,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().deployNode('reportNode', position);
   },
 
+  addSocialNode: (position) => {
+    get().deployNode('socialNode', position);
+  },
+
   updateImageNodeTitle: (nodeId, title) => {
     set((state) => ({
       nodes: state.nodes.map((node) => {
@@ -2243,6 +2265,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies ReportNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateSocialNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'social') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies SocialNodeData,
         };
       }),
     }));
@@ -4429,6 +4466,119 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     } finally {
       set((s) => ({
         generatingReportIds: { ...s.generatingReportIds, [reportNodeId]: false },
+      }));
+    }
+  },
+
+  runRedditIntelForNode: async (socialNodeId) => {
+    const socialNode = get().nodes.find((n) => n.id === socialNodeId);
+    if (!socialNode || socialNode.data.kind !== 'social') {
+      return { ok: false, error: 'SocialNode not found.' };
+    }
+
+    const sanitized = sanitizeRedditUsername(socialNode.data.usernameInput);
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingSocialIds: { ...s.analyzingSocialIds, [socialNodeId]: true },
+    }));
+
+    try {
+      const intel = await runBackendRedditIntel({
+        username: sanitized.username,
+      });
+
+      get().updateSocialNodeData(socialNodeId, {
+        usernameInput: intel.profile.username,
+        lastResult: intel,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Reddit profile lookup failed.',
+      };
+    } finally {
+      set((s) => ({
+        analyzingSocialIds: { ...s.analyzingSocialIds, [socialNodeId]: false },
+      }));
+    }
+  },
+
+  analyzeSocialBehaviorForNode: async (socialNodeId) => {
+    const socialNode = get().nodes.find((n) => n.id === socialNodeId);
+    if (!socialNode || socialNode.data.kind !== 'social') {
+      return { ok: false, error: 'SocialNode not found.' };
+    }
+
+    if (!socialNode.data.lastResult) {
+      return {
+        ok: false,
+        error: 'Analyze a Reddit profile first before running behavioral profiling.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || getProviderMeta(activeProvider).defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingSocialBehaviorIds: {
+        ...s.analyzingSocialBehaviorIds,
+        [socialNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildRedditBehaviorPrompt(socialNode.data.lastResult);
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a social media OSINT and behavioral intelligence analyst. Build an objective behavioral profile and highlight potential OPSEC leaks strictly from the supplied Reddit activity.',
+        promptText,
+        images: [],
+      });
+
+      get().updateSocialNodeData(socialNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze Reddit behavior.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingSocialBehaviorIds: {
+          ...s.analyzingSocialBehaviorIds,
+          [socialNodeId]: false,
+        },
       }));
     }
   },

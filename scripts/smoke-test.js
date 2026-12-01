@@ -597,6 +597,34 @@ check(
   })}`,
 );
 
+// 3d-reddit. Social Media & Behavioral Intelligence Endpoint (/api/osint/reddit-intel)
+const redditInvalid = await fetch(`${BASE}/api/osint/reddit-intel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ username: 'bad user!' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/reddit-intel rejects invalid username (400)',
+  redditInvalid[0] === 400 && redditInvalid[1]?.code === 'INVALID_USERNAME',
+  `HTTP ${redditInvalid[0]}, code=${redditInvalid[1]?.code}`,
+);
+
+const redditLive = await fetch(`${BASE}/api/osint/reddit-intel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ username: 'spez' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/reddit-intel queries Reddit profile or returns graceful WAF/rate-limit JSON',
+  (redditLive[0] === 200 &&
+    redditLive[1]?.profile?.username?.toLowerCase() === 'spez' &&
+    Array.isArray(redditLive[1]?.topSubreddits)) ||
+    (redditLive[0] === 403 && redditLive[1]?.code === 'REDDIT_WAF_BLOCKED') ||
+    (redditLive[0] === 429 && redditLive[1]?.code === 'REDDIT_RATE_LIMITED') ||
+    redditLive[0] === 504,
+  `HTTP ${redditLive[0]}, detail=${redditLive[1]?.profile?.username ?? redditLive[1]?.code}`,
+);
+
 // 3e. Local Filesystem Project Persistence (/api/projects/save, /api/projects, /api/projects/:id, DELETE)
 const smokeProjId = `smoke-proj-${Date.now()}`;
 const saveProj = await fetch(`${BASE}/api/projects/save`, {

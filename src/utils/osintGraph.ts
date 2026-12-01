@@ -35,6 +35,7 @@ import type {
   GeoNodeData,
   TextNodeData,
   ReportNodeData,
+  SocialNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -75,6 +76,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'geoNode',
   'textNode',
   'reportNode',
+  'socialNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -667,6 +669,23 @@ export function createOsintNode(params: {
         } satisfies ReportNodeData,
       };
     }
+    case 'socialNode': {
+      const count = existingNodes.filter((n) => n.type === 'socialNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `social-${index}`,
+        type: 'socialNode',
+        position: explicitPosition ?? { x: 780, y: 600 + offset },
+        data: {
+          kind: 'social',
+          title: `Reddit Intel ${index}`,
+          usernameInput: '',
+          lastResult: null,
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies SocialNodeData,
+      };
+    }
   }
 }
 
@@ -719,6 +738,8 @@ export const HANDLE_IDS = {
   GEO_OUT: 'geo-out',
   TEXT_OUT: 'text-out',
   REPORT_IN: 'report-in',
+  SOCIAL_IN: 'social-in',
+  SOCIAL_OUT: 'social-out',
 } as const;
 
 /**
@@ -961,6 +982,8 @@ export function isValidOsintConnection(
   const sourceIsGeo = sourceNode.type === 'geoNode';
   const targetIsGeo = targetNode.type === 'geoNode';
   const sourceIsText = sourceNode.type === 'textNode';
+  const sourceIsSocial = sourceNode.type === 'socialNode';
+  const targetIsSocial = targetNode.type === 'socialNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -1771,6 +1794,66 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromTextOut && toTargetPort;
+  }
+
+  // IdentityNode / CodeNode / BreachNode / OcrNode / ChatNode -> SocialNode
+  if (
+    (sourceIsIdentity ||
+      sourceIsCode ||
+      sourceIsBreach ||
+      sourceIsOcr ||
+      sourceIsChat) &&
+    targetIsSocial
+  ) {
+    const expectedOut = sourceIsIdentity
+      ? HANDLE_IDS.IDENTITY_OUT
+      : sourceIsCode
+        ? HANDLE_IDS.CODE_OUT
+        : sourceIsBreach
+          ? HANDLE_IDS.BREACH_OUT
+          : sourceIsOcr
+            ? HANDLE_IDS.OCR_OUT
+            : HANDLE_IDS.CHAT_RESULT_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toSocialIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.SOCIAL_IN;
+    return fromSourceOut && toSocialIn;
+  }
+
+  // SocialNode -> ChatNode / ResultNode / IdentityNode / CodeNode / GeoNode / PivotNode
+  if (
+    sourceIsSocial &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsIdentity ||
+      targetIsCode ||
+      targetIsGeo ||
+      targetIsPivot)
+  ) {
+    const fromSocialOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.SOCIAL_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromSocialOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsIdentity
+        ? HANDLE_IDS.IDENTITY_IN
+        : targetIsCode
+          ? HANDLE_IDS.CODE_IN
+          : targetIsGeo
+            ? HANDLE_IDS.GEO_IN
+            : HANDLE_IDS.PIVOT_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromSocialOut && toTargetPort;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

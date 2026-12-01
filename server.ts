@@ -102,6 +102,11 @@ import {
 } from './src/utils/geoLocate';
 import { TextExtractError } from './src/utils/textExtract';
 import { extractEntitiesFromText } from './src/utils/textExtractParser';
+import {
+  RedditIntelError,
+  runRedditIntel,
+  sanitizeRedditUsername,
+} from './src/utils/redditIntel';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2277,6 +2282,44 @@ export async function startServer() {
       const message =
         error instanceof Error ? error.message : 'Entity extraction failed.';
       console.error(`[api] POST /api/osint/text-extract rejected: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Social Media & Behavioral Intelligence endpoint (Reddit public JSON API)
+  app.post('/api/osint/reddit-intel', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { username?: unknown };
+    const sanitized = sanitizeRedditUsername(body.username);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_USERNAME',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/reddit-intel received (username=${sanitized.username})`,
+    );
+
+    try {
+      const intel = await runRedditIntel({
+        username: sanitized.username,
+        timeoutMs: 10_000,
+      });
+      console.log(
+        `[api] POST /api/osint/reddit-intel succeeded (username=${intel.profile.username}, subreddits=${intel.topSubreddits.length}, activity=${intel.recentActivity.length})`,
+      );
+      res.json(intel);
+    } catch (error) {
+      const status = error instanceof RedditIntelError ? error.status : 500;
+      const code =
+        error instanceof RedditIntelError ? error.code : 'REDDIT_INTEL_FAILED';
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Reddit profile lookup failed.';
+      console.error(`[api] POST /api/osint/reddit-intel failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

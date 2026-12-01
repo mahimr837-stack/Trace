@@ -387,6 +387,22 @@ function summarizeNodeForDossier(
         },
         aiAnalysis: null,
       };
+    case 'social':
+      return {
+        ...base,
+        vector: 'Social / Reddit',
+        inputs: {
+          username: node.data.lastResult?.profile.username || node.data.usernameInput,
+        },
+        results: node.data.lastResult
+          ? {
+              profile: node.data.lastResult.profile,
+              topSubreddits: node.data.lastResult.topSubreddits,
+              recentActivity: node.data.lastResult.recentActivity.slice(0, 5),
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
     default:
       return {
         ...base,

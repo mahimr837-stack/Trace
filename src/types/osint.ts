@@ -28,6 +28,7 @@ import type {
   TextEntitySelectionMap,
 } from '../utils/textExtract';
 import type { CompiledDossierJson } from '../utils/reportDossier';
+import type { RedditIntelResult } from '../utils/redditIntel';
 
 export interface OsintProject {
   id: string;
@@ -353,6 +354,15 @@ export interface ReportNodeData {
   generatedAt?: string | null;
 }
 
+export interface SocialNodeData {
+  kind: 'social';
+  title: string;
+  usernameInput: string;
+  lastResult: RedditIntelResult | null;
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -384,7 +394,8 @@ export type OsintNodeData =
   | CodeNodeData
   | GeoNodeData
   | TextNodeData
-  | ReportNodeData;
+  | ReportNodeData
+  | SocialNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -418,7 +429,8 @@ export type DeployableOsintNodeType =
   | 'codeNode'
   | 'geoNode'
   | 'textNode'
-  | 'reportNode';
+  | 'reportNode'
+  | 'socialNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];
