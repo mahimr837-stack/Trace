@@ -86,6 +86,10 @@ import {
   runIpIntel,
   validatePublicIp,
 } from './src/utils/ipIntel';
+import {
+  parseAndAnalyzePhoneNumber,
+  PhoneIntelError,
+} from './src/utils/phoneIntelParser';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2126,6 +2130,36 @@ export async function startServer() {
           ? error.message
           : 'IP intelligence lookup failed.';
       console.error(`[api] POST /api/osint/ip-intel failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Telecommunications OSINT endpoint (libphonenumber-js/max)
+  app.post('/api/osint/phone-intel', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      phone?: unknown;
+      defaultCountry?: unknown;
+    };
+    const rawPhone = typeof body.phone === 'string' ? body.phone : '';
+    const defaultCountry =
+      typeof body.defaultCountry === 'string' ? body.defaultCountry : undefined;
+
+    try {
+      const intel = parseAndAnalyzePhoneNumber({
+        phone: rawPhone,
+        defaultCountry,
+      });
+      console.log(
+        `[api] POST /api/osint/phone-intel succeeded (e164=${intel.e164}, country=${intel.countryCode ?? 'n/a'}, type=${intel.lineType})`,
+      );
+      res.json(intel);
+    } catch (error) {
+      const status = error instanceof PhoneIntelError ? error.status : 400;
+      const code =
+        error instanceof PhoneIntelError ? error.code : 'INVALID_PHONE';
+      const message =
+        error instanceof Error ? error.message : 'Invalid phone number.';
+      console.error(`[api] POST /api/osint/phone-intel rejected: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

@@ -30,6 +30,7 @@ import {
   Maximize2,
   MessageSquarePlus,
   Network,
+  Phone,
   Plus,
   Radar,
   ScanFace,
@@ -73,6 +74,7 @@ import { BreachNode } from './components/nodes/BreachNode';
 import { CryptoNode } from './components/nodes/CryptoNode';
 import { WebNode } from './components/nodes/WebNode';
 import { IpIntelNode } from './components/nodes/IpIntelNode';
+import { PhoneNode } from './components/nodes/PhoneNode';
 import { Dashboard } from './components/Dashboard';
 import { GlobalSettingsModal } from './components/GlobalSettingsModal';
 import { RedBezierEdge } from './components/edges/RedBezierEdge';
@@ -122,6 +124,7 @@ const nodeTypes: NodeTypes = {
   cryptoNode: CryptoNode,
   webNode: WebNode,
   ipIntelNode: IpIntelNode,
+  phoneNode: PhoneNode,
 };
 
 const edgeTypes: EdgeTypes = {
@@ -760,6 +763,22 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
 
             <button
               type="button"
+              draggable
+              onDragStart={(e) => handleToolbarNodeDragStart(e, 'phoneNode')}
+              onDragEnd={handleToolbarNodeDragEnd}
+              onClick={() => deployNode('phoneNode')}
+              aria-label="Add Phone Intel Node"
+              data-testid="add-phone-node-btn"
+              data-node-type="phoneNode"
+              title="Click to add or drag onto canvas"
+              className="inline-flex cursor-grab select-none items-center gap-1 rounded-lg px-1 py-1.5 text-[11px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100 hover:text-neutral-900 active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 whitespace-nowrap shrink-0"
+            >
+              <Phone className="h-3 w-3 text-[#ff4d4d] pointer-events-none" />
+              <span className="pointer-events-none">Phone</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => fitView({ padding: 0.22, duration: 280 })}
               aria-label="Fit canvas to nodes"
               title="Fit canvas to nodes"
@@ -901,7 +920,8 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
               node.type === 'breachNode' ||
               node.type === 'cryptoNode' ||
               node.type === 'webNode' ||
-              node.type === 'ipIntelNode'
+              node.type === 'ipIntelNode' ||
+              node.type === 'phoneNode'
             ) {
               return '#525252';
             }

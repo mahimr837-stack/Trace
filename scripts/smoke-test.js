@@ -450,6 +450,46 @@ check(
   `HTTP ${ipLive[0]}, country=${ipLive[1]?.geolocation?.country}, asn=${ipLive[1]?.network?.asn}, cidr=${ipLive[1]?.registration?.cidr}`,
 );
 
+// 3d-x. Telecommunications OSINT (/api/osint/phone-intel)
+const phoneBad = await fetch(`${BASE}/api/osint/phone-intel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ phone: '12345', defaultCountry: 'US' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/phone-intel rejects invalid phone number',
+  phoneBad[0] === 400 && phoneBad[1]?.code === 'INVALID_PHONE',
+  `HTTP ${phoneBad[0]}, code=${phoneBad[1]?.code}`,
+);
+
+const phoneUs = await fetch(`${BASE}/api/osint/phone-intel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ phone: '(415) 555-2671', defaultCountry: 'US' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/phone-intel parses US number with E.164, region, and links',
+  phoneUs[0] === 200 &&
+    phoneUs[1]?.e164 === '+14155552671' &&
+    phoneUs[1]?.countryCode === 'US' &&
+    phoneUs[1]?.links?.whatsapp === 'https://wa.me/14155552671',
+  `HTTP ${phoneUs[0]}, e164=${phoneUs[1]?.e164}, region=${phoneUs[1]?.region}, type=${phoneUs[1]?.lineType}`,
+);
+
+const phoneUk = await fetch(`${BASE}/api/osint/phone-intel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ phone: '+44 7400 123456' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/phone-intel parses UK mobile number with lineType Mobile',
+  phoneUk[0] === 200 &&
+    phoneUk[1]?.e164 === '+447400123456' &&
+    phoneUk[1]?.countryCode === 'GB' &&
+    phoneUk[1]?.lineType === 'Mobile',
+  `HTTP ${phoneUk[0]}, e164=${phoneUk[1]?.e164}, type=${phoneUk[1]?.lineType}`,
+);
+
 // 3e. Local Filesystem Project Persistence (/api/projects/save, /api/projects, /api/projects/:id, DELETE)
 const smokeProjId = `smoke-proj-${Date.now()}`;
 const saveProj = await fetch(`${BASE}/api/projects/save`, {

@@ -30,6 +30,7 @@ import type {
   CryptoNodeData,
   WebNodeData,
   IpIntelNodeData,
+  PhoneNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -65,6 +66,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'cryptoNode',
   'webNode',
   'ipIntelNode',
+  'phoneNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -566,6 +568,24 @@ export function createOsintNode(params: {
         } satisfies IpIntelNodeData,
       };
     }
+    case 'phoneNode': {
+      const count = existingNodes.filter((n) => n.type === 'phoneNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `phone-${index}`,
+        type: 'phoneNode',
+        position: explicitPosition ?? { x: 660, y: 540 + offset },
+        data: {
+          kind: 'phone',
+          title: `Phone Intel ${index}`,
+          phoneInput: '',
+          defaultCountry: 'US',
+          lastResult: null,
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies PhoneNodeData,
+      };
+    }
   }
 }
 
@@ -610,6 +630,8 @@ export const HANDLE_IDS = {
   WEB_OUT: 'web-out',
   IP_INTEL_IN: 'ip-intel-in',
   IP_INTEL_OUT: 'ip-intel-out',
+  PHONE_IN: 'phone-in',
+  PHONE_OUT: 'phone-out',
 } as const;
 
 /**
@@ -845,6 +867,8 @@ export function isValidOsintConnection(
   const targetIsWeb = targetNode.type === 'webNode';
   const sourceIsIpIntel = sourceNode.type === 'ipIntelNode';
   const targetIsIpIntel = targetNode.type === 'ipIntelNode';
+  const sourceIsPhone = sourceNode.type === 'phoneNode';
+  const targetIsPhone = targetNode.type === 'phoneNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -1456,6 +1480,57 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromIpIntelOut && toTargetPort;
+  }
+
+  // OcrNode / ChatNode / IdentityNode / BreachNode -> PhoneNode
+  if (
+    (sourceIsOcr || sourceIsChat || sourceIsIdentity || sourceIsBreach) &&
+    targetIsPhone
+  ) {
+    const expectedOut = sourceIsOcr
+      ? HANDLE_IDS.OCR_OUT
+      : sourceIsIdentity
+        ? HANDLE_IDS.IDENTITY_OUT
+        : sourceIsBreach
+          ? HANDLE_IDS.BREACH_OUT
+          : HANDLE_IDS.CHAT_RESULT_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toPhoneIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.PHONE_IN;
+    return fromSourceOut && toPhoneIn;
+  }
+
+  // PhoneNode -> ChatNode / ResultNode / IdentityNode / BreachNode / PivotNode
+  if (
+    sourceIsPhone &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsIdentity ||
+      targetIsBreach ||
+      targetIsPivot)
+  ) {
+    const fromPhoneOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.PHONE_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromPhoneOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsIdentity
+        ? HANDLE_IDS.IDENTITY_IN
+        : targetIsBreach
+          ? HANDLE_IDS.BREACH_IN
+          : HANDLE_IDS.PIVOT_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromPhoneOut && toTargetPort;
   }
 
   return false;

@@ -48,6 +48,7 @@ import type {
   CryptoNodeData,
   WebNodeData,
   IpIntelNodeData,
+  PhoneNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -151,6 +152,10 @@ import {
   runBackendIpIntel,
   validatePublicIp,
 } from '../utils/ipIntel';
+import {
+  buildPhoneContextPrompt,
+  runBackendPhoneIntel,
+} from '../utils/phoneIntel';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -480,6 +485,8 @@ interface CanvasState {
   analyzingWebArchIds: Record<string, boolean>;
   analyzingIpIds: Record<string, boolean>;
   analyzingIpContextIds: Record<string, boolean>;
+  analyzingPhoneIds: Record<string, boolean>;
+  analyzingPhoneContextIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -539,6 +546,7 @@ interface CanvasState {
   addCryptoNode: (position?: { x: number; y: number }) => void;
   addWebNode: (position?: { x: number; y: number }) => void;
   addIpIntelNode: (position?: { x: number; y: number }) => void;
+  addPhoneNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -567,6 +575,7 @@ interface CanvasState {
   updateCryptoNodeData: (nodeId: string, patch: Partial<CryptoNodeData>) => void;
   updateWebNodeData: (nodeId: string, patch: Partial<WebNodeData>) => void;
   updateIpIntelNodeData: (nodeId: string, patch: Partial<IpIntelNodeData>) => void;
+  updatePhoneNodeData: (nodeId: string, patch: Partial<PhoneNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -631,6 +640,12 @@ interface CanvasState {
   analyzeIpContextForNode: (
     ipIntelNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runPhoneIntelForNode: (
+    phoneNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzePhoneContextForNode: (
+    phoneNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -682,6 +697,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingWebArchIds: {},
   analyzingIpIds: {},
   analyzingIpContextIds: {},
+  analyzingPhoneIds: {},
+  analyzingPhoneContextIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1537,6 +1554,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().deployNode('ipIntelNode', position);
   },
 
+  addPhoneNode: (position) => {
+    get().deployNode('phoneNode', position);
+  },
+
   updateImageNodeTitle: (nodeId, title) => {
     set((state) => ({
       nodes: state.nodes.map((node) => {
@@ -1963,6 +1984,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies IpIntelNodeData,
+        };
+      }),
+    }));
+  },
+
+  updatePhoneNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'phone') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies PhoneNodeData,
         };
       }),
     }));
@@ -3513,6 +3549,127 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingIpContextIds: {
           ...state.analyzingIpContextIds,
           [ipIntelNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runPhoneIntelForNode: async (phoneNodeId) => {
+    const phoneNode = get().nodes.find((n) => n.id === phoneNodeId);
+    if (!phoneNode || phoneNode.data.kind !== 'phone') {
+      return { ok: false, error: 'PhoneNode not found.' };
+    }
+
+    const rawPhone = phoneNode.data.phoneInput.trim();
+    if (!rawPhone) {
+      return {
+        ok: false,
+        error: 'Enter a phone number to analyze (e.g., +1 415 555 2671).',
+      };
+    }
+
+    const defaultCountry =
+      phoneNode.data.defaultCountry.trim().toUpperCase() || 'US';
+
+    set((state) => ({
+      alertMessage: null,
+      analyzingPhoneIds: { ...state.analyzingPhoneIds, [phoneNodeId]: true },
+    }));
+
+    try {
+      const intel = await runBackendPhoneIntel({
+        phone: rawPhone,
+        defaultCountry,
+      });
+
+      get().updatePhoneNodeData(phoneNodeId, {
+        phoneInput: intel.international || intel.e164,
+        defaultCountry: intel.countryCode ?? defaultCountry,
+        lastResult: intel,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Phone number analysis failed.',
+      };
+    } finally {
+      set((state) => ({
+        analyzingPhoneIds: { ...state.analyzingPhoneIds, [phoneNodeId]: false },
+      }));
+    }
+  },
+
+  analyzePhoneContextForNode: async (phoneNodeId) => {
+    const phoneNode = get().nodes.find((n) => n.id === phoneNodeId);
+    if (!phoneNode || phoneNode.data.kind !== 'phone') {
+      return { ok: false, error: 'PhoneNode not found.' };
+    }
+
+    if (!phoneNode.data.lastResult) {
+      return {
+        ok: false,
+        error: 'Analyze a phone number first before running telecom context analysis.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || getProviderMeta(activeProvider).defaultModel;
+
+    set((state) => ({
+      alertMessage: null,
+      analyzingPhoneContextIds: {
+        ...state.analyzingPhoneContextIds,
+        [phoneNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildPhoneContextPrompt(phoneNode.data.lastResult);
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a telecommunications OSINT analyst. Assess geographic presence, numbering plan context, and operational security implications objectively from the provided phone telemetry.',
+        promptText,
+        images: [],
+      });
+
+      get().updatePhoneNodeData(phoneNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze telecom context.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((state) => ({
+        analyzingPhoneContextIds: {
+          ...state.analyzingPhoneContextIds,
+          [phoneNodeId]: false,
         },
       }));
     }
