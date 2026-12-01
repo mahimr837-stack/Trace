@@ -15,6 +15,7 @@ import type {
 import type { DomainDnsRecords } from '../utils/domainRecon';
 import type { BreachQueryType, BreachRecord } from '../utils/breachIntel';
 import type { CryptoNetwork, CryptoReconResult } from '../utils/cryptoRecon';
+import type { WebReconResult } from '../utils/webRecon';
 
 export interface OsintProject {
   id: string;
@@ -271,6 +272,15 @@ export interface CryptoNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface WebNodeData {
+  kind: 'web';
+  title: string;
+  urlInput: string;
+  lastResult: WebReconResult | null;
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -295,7 +305,8 @@ export type OsintNodeData =
   | IdentityNodeData
   | DomainNodeData
   | BreachNodeData
-  | CryptoNodeData;
+  | CryptoNodeData
+  | WebNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -322,7 +333,8 @@ export type DeployableOsintNodeType =
   | 'identityNode'
   | 'domainNode'
   | 'breachNode'
-  | 'cryptoNode';
+  | 'cryptoNode'
+  | 'webNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

@@ -384,6 +384,33 @@ check(
   `HTTP ${cryptoEth[0]}, balance=${cryptoEth[1]?.balance} ETH, nonce=${cryptoEth[1]?.txCount}, recent=${cryptoEth[1]?.recentTxs?.length ?? 0}`,
 );
 
+// 3d-viii. Web Application & Tech Stack Recon (/api/osint/web-recon)
+const webSsrf = await fetch(`${BASE}/api/osint/web-recon`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ url: 'http://127.0.0.1:3000' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/web-recon blocks localhost/private IPs (SSRF)',
+  webSsrf[0] === 400 && typeof webSsrf[1]?.error === 'string',
+  `HTTP ${webSsrf[0]}, code=${webSsrf[1]?.code}`,
+);
+
+const webLive = await fetch(`${BASE}/api/osint/web-recon`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ url: 'https://example.com' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/web-recon scans https://example.com and extracts headers & title',
+  webLive[0] === 200 &&
+    webLive[1]?.status === 200 &&
+    typeof webLive[1]?.headers === 'object' &&
+    Array.isArray(webLive[1]?.technologies) &&
+    webLive[1]?.meta?.title === 'Example Domain',
+  `HTTP ${webLive[0]}, targetStatus=${webLive[1]?.status}, title=${JSON.stringify(webLive[1]?.meta?.title)}, techs=${webLive[1]?.technologies?.length ?? 0}`,
+);
+
 // 3e. Local Filesystem Project Persistence (/api/projects/save, /api/projects, /api/projects/:id, DELETE)
 const smokeProjId = `smoke-proj-${Date.now()}`;
 const saveProj = await fetch(`${BASE}/api/projects/save`, {

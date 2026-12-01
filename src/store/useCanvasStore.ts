@@ -46,6 +46,7 @@ import type {
   DomainNodeData,
   BreachNodeData,
   CryptoNodeData,
+  WebNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -139,6 +140,11 @@ import {
   runBackendCryptoRecon,
   validateCryptoAddress,
 } from '../utils/cryptoRecon';
+import {
+  buildWebArchitecturePrompt,
+  runBackendWebRecon,
+  sanitizeWebReconUrl,
+} from '../utils/webRecon';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -464,6 +470,8 @@ interface CanvasState {
   analyzingBreachExposureIds: Record<string, boolean>;
   tracingCryptoIds: Record<string, boolean>;
   analyzingCryptoWalletIds: Record<string, boolean>;
+  scanningWebIds: Record<string, boolean>;
+  analyzingWebArchIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -521,6 +529,7 @@ interface CanvasState {
   addDomainNode: (position?: { x: number; y: number }) => void;
   addBreachNode: (position?: { x: number; y: number }) => void;
   addCryptoNode: (position?: { x: number; y: number }) => void;
+  addWebNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -547,6 +556,7 @@ interface CanvasState {
   updateDomainNodeData: (nodeId: string, patch: Partial<DomainNodeData>) => void;
   updateBreachNodeData: (nodeId: string, patch: Partial<BreachNodeData>) => void;
   updateCryptoNodeData: (nodeId: string, patch: Partial<CryptoNodeData>) => void;
+  updateWebNodeData: (nodeId: string, patch: Partial<WebNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -599,6 +609,12 @@ interface CanvasState {
   analyzeCryptoWalletForNode: (
     cryptoNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runWebReconForNode: (
+    webNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeWebArchitectureForNode: (
+    webNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -646,6 +662,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingBreachExposureIds: {},
   tracingCryptoIds: {},
   analyzingCryptoWalletIds: {},
+  scanningWebIds: {},
+  analyzingWebArchIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1493,6 +1511,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().deployNode('cryptoNode', position);
   },
 
+  addWebNode: (position) => {
+    get().deployNode('webNode', position);
+  },
+
   updateImageNodeTitle: (nodeId, title) => {
     set((state) => ({
       nodes: state.nodes.map((node) => {
@@ -1889,6 +1911,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies CryptoNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateWebNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'web') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies WebNodeData,
         };
       }),
     }));
@@ -3207,6 +3244,122 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingCryptoWalletIds: {
           ...state.analyzingCryptoWalletIds,
           [cryptoNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runWebReconForNode: async (webNodeId) => {
+    const webNode = get().nodes.find((n) => n.id === webNodeId);
+    if (!webNode || webNode.data.kind !== 'web') {
+      return { ok: false, error: 'WebNode not found.' };
+    }
+
+    const sanitized = sanitizeWebReconUrl(webNode.data.urlInput);
+    if (!sanitized.valid) {
+      return {
+        ok: false,
+        error: sanitized.error || 'Enter a valid public website URL.',
+      };
+    }
+
+    set((state) => ({
+      alertMessage: null,
+      scanningWebIds: { ...state.scanningWebIds, [webNodeId]: true },
+    }));
+
+    try {
+      const recon = await runBackendWebRecon({
+        url: sanitized.normalized,
+      });
+
+      get().updateWebNodeData(webNodeId, {
+        urlInput: recon.url,
+        lastResult: recon,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Web tech stack scan failed.',
+      };
+    } finally {
+      set((state) => ({
+        scanningWebIds: { ...state.scanningWebIds, [webNodeId]: false },
+      }));
+    }
+  },
+
+  analyzeWebArchitectureForNode: async (webNodeId) => {
+    const webNode = get().nodes.find((n) => n.id === webNodeId);
+    if (!webNode || webNode.data.kind !== 'web') {
+      return { ok: false, error: 'WebNode not found.' };
+    }
+
+    if (!webNode.data.lastResult) {
+      return {
+        ok: false,
+        error: 'Scan a website first before analyzing its architecture.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || getProviderMeta(activeProvider).defaultModel;
+
+    set((state) => ({
+      alertMessage: null,
+      analyzingWebArchIds: {
+        ...state.analyzingWebArchIds,
+        [webNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildWebArchitecturePrompt(webNode.data.lastResult);
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are an application security and web architecture OSINT analyst. Assess technical maturity, hosting infrastructure, and HTTP header security posture objectively from the supplied scan output.',
+        promptText,
+        images: [],
+      });
+
+      get().updateWebNodeData(webNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze web architecture.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((state) => ({
+        analyzingWebArchIds: {
+          ...state.analyzingWebArchIds,
+          [webNodeId]: false,
         },
       }));
     }

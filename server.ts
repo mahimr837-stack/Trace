@@ -76,6 +76,11 @@ import {
   validateCryptoAddress,
   type CryptoNetwork,
 } from './src/utils/cryptoRecon';
+import {
+  runWebRecon,
+  sanitizeWebReconUrl,
+  WebReconError,
+} from './src/utils/webRecon';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2034,6 +2039,48 @@ export async function startServer() {
       const message =
         error instanceof Error ? error.message : 'Crypto reconnaissance failed.';
       console.error(`[api] POST /api/osint/crypto-recon failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Web Application & Tech Stack Reconnaissance endpoint (SSRF-hardened)
+  app.post('/api/osint/web-recon', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { url?: unknown };
+    const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
+
+    const sanitized = sanitizeWebReconUrl(rawUrl);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error || 'Invalid URL.',
+        code: 'INVALID_URL',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/web-recon received (url=${sanitized.normalized})`,
+    );
+
+    try {
+      const recon = await runWebRecon({
+        url: sanitized.normalized,
+        timeoutMs: 10_000,
+        dnsLookup: async (hostname) => {
+          const results = await dns.promises.lookup(hostname, { all: true });
+          return results.map((r) => ({ address: r.address, family: r.family }));
+        },
+      });
+      console.log(
+        `[api] POST /api/osint/web-recon succeeded (status=${recon.status}, techs=${recon.technologies.length}, headers=${Object.keys(recon.headers).length})`,
+      );
+      res.json(recon);
+    } catch (error) {
+      const status = error instanceof WebReconError ? error.status : 500;
+      const code =
+        error instanceof WebReconError ? error.code : 'WEB_RECON_FAILED';
+      const message =
+        error instanceof Error ? error.message : 'Web reconnaissance failed.';
+      console.error(`[api] POST /api/osint/web-recon failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });
