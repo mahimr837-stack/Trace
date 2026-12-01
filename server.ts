@@ -63,6 +63,13 @@ import {
   runDomainRecon,
   sanitizeDomainInput,
 } from './src/utils/domainRecon';
+import {
+  BreachLookupError,
+  checkEmailBreaches,
+  sanitizeBreachQuery,
+  USERNAME_BREACH_UNSUPPORTED_MESSAGE,
+  type BreachQueryType,
+} from './src/utils/breachIntel';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -1930,6 +1937,46 @@ export async function startServer() {
           : 'Domain reconnaissance failed.';
       console.error(`[api] POST /api/osint/domain-recon failed: ${message}`);
       res.status(500).json({ error: message });
+    }
+  });
+
+  // Server-side Breach Data & Credential Intelligence endpoint (XposedOrNot, keyless)
+  app.post('/api/osint/breach-check', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { query?: unknown; type?: unknown };
+    const rawQuery = typeof body.query === 'string' ? body.query.trim() : '';
+    const queryType: BreachQueryType =
+      body.type === 'username' ? 'username' : 'email';
+
+    const sanitized = sanitizeBreachQuery(rawQuery, queryType);
+    if (!sanitized.valid) {
+      res.status(400).json({ error: sanitized.error || 'Invalid query.' });
+      return;
+    }
+
+    if (queryType === 'username') {
+      res.status(422).json({
+        error: USERNAME_BREACH_UNSUPPORTED_MESSAGE,
+        code: 'USERNAME_LOOKUP_UNSUPPORTED',
+      });
+      return;
+    }
+
+    console.log(`[api] POST /api/osint/breach-check received (type=${queryType})`);
+
+    try {
+      const breaches = await checkEmailBreaches({ email: sanitized.normalized });
+      console.log(
+        `[api] POST /api/osint/breach-check succeeded (type=${queryType}, breaches=${breaches.length})`,
+      );
+      res.json(breaches);
+    } catch (error) {
+      const status = error instanceof BreachLookupError ? error.status : 500;
+      const code =
+        error instanceof BreachLookupError ? error.code : 'BREACH_CHECK_FAILED';
+      const message =
+        error instanceof Error ? error.message : 'Breach check failed.';
+      console.error(`[api] POST /api/osint/breach-check failed: ${message}`);
+      res.status(status).json({ error: message, code });
     }
   });
 

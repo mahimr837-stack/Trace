@@ -281,6 +281,58 @@ check(
   `HTTP ${domainLive[0]}, A=${domainLive[1]?.dns?.A?.length ?? 0}, NS=${domainLive[1]?.dns?.NS?.length ?? 0}, subdomains=${domainLive[1]?.subdomains?.length ?? 0}`,
 );
 
+// 3d-vi. Breach Data & Credential Intelligence (/api/osint/breach-check)
+const breachBad = await fetch(`${BASE}/api/osint/breach-check`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ query: 'not-an-email', type: 'email' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/breach-check rejects invalid email',
+  breachBad[0] === 400 && typeof breachBad[1]?.error === 'string',
+  `HTTP ${breachBad[0]}`,
+);
+
+const breachUsername = await fetch(`${BASE}/api/osint/breach-check`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ query: 'octocat', type: 'username' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/breach-check returns graceful 422 for usernames',
+  breachUsername[0] === 422 && breachUsername[1]?.code === 'USERNAME_LOOKUP_UNSUPPORTED',
+  `HTTP ${breachUsername[0]}, code=${breachUsername[1]?.code}`,
+);
+
+const breachLive = await fetch(`${BASE}/api/osint/breach-check`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ query: 'test@example.com', type: 'email' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/breach-check returns enriched breaches for test@example.com',
+  breachLive[0] === 200 &&
+    Array.isArray(breachLive[1]) &&
+    breachLive[1].length > 0 &&
+    typeof breachLive[1][0]?.breach_id === 'string' &&
+    breachLive[1].some((b) => Array.isArray(b.data_classes) && b.data_classes.length > 0),
+  `HTTP ${breachLive[0]}, breaches=${Array.isArray(breachLive[1]) ? breachLive[1].length : 0}`,
+);
+
+const breachNone = await fetch(`${BASE}/api/osint/breach-check`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    query: `trace-smoke-${Date.now()}@example-nonexistent-trace.org`,
+    type: 'email',
+  }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/breach-check returns [] when no breaches found',
+  breachNone[0] === 200 && Array.isArray(breachNone[1]) && breachNone[1].length === 0,
+  `HTTP ${breachNone[0]}, breaches=${Array.isArray(breachNone[1]) ? breachNone[1].length : 'n/a'}`,
+);
+
 // 3e. Local Filesystem Project Persistence (/api/projects/save, /api/projects, /api/projects/:id, DELETE)
 const smokeProjId = `smoke-proj-${Date.now()}`;
 const saveProj = await fetch(`${BASE}/api/projects/save`, {

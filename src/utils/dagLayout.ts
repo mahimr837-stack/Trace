@@ -39,6 +39,7 @@ const DEFAULT_DIMENSIONS_BY_TYPE: Record<string, NodeDimensions> = {
   suspectNode: { width: 420, height: 460 },
   identityNode: { width: 320, height: 380 },
   domainNode: { width: 340, height: 420 },
+  breachNode: { width: 340, height: 440 },
 };
 
 const FALLBACK_NODE_DIMENSIONS: NodeDimensions = {

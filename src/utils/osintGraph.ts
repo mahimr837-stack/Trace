@@ -26,6 +26,7 @@ import type {
   ArchiveNodeData,
   IdentityNodeData,
   DomainNodeData,
+  BreachNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -57,6 +58,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'archiveNode',
   'identityNode',
   'domainNode',
+  'breachNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -486,6 +488,26 @@ export function createOsintNode(params: {
         } satisfies DomainNodeData,
       };
     }
+    case 'breachNode': {
+      const count = existingNodes.filter((n) => n.type === 'breachNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `breach-${index}`,
+        type: 'breachNode',
+        position: explicitPosition ?? { x: 500, y: 460 + offset },
+        data: {
+          kind: 'breach',
+          title: `Breach Intel ${index}`,
+          query: '',
+          queryType: 'email',
+          lastCheckedQuery: null,
+          hasChecked: false,
+          breaches: [],
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies BreachNodeData,
+      };
+    }
   }
 }
 
@@ -522,6 +544,8 @@ export const HANDLE_IDS = {
   IDENTITY_OUT: 'identity-out',
   DOMAIN_IN: 'domain-in',
   DOMAIN_OUT: 'domain-out',
+  BREACH_IN: 'breach-in',
+  BREACH_OUT: 'breach-out',
 } as const;
 
 /**
@@ -749,6 +773,8 @@ export function isValidOsintConnection(
   const targetIsIdentity = targetNode.type === 'identityNode';
   const sourceIsDomain = sourceNode.type === 'domainNode';
   const targetIsDomain = targetNode.type === 'domainNode';
+  const sourceIsBreach = sourceNode.type === 'breachNode';
+  const targetIsBreach = targetNode.type === 'breachNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -1147,6 +1173,46 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromDomainOut && toTargetPort;
+  }
+
+  // OcrNode / ChatNode / IdentityNode -> BreachNode (extracted email/handle feeds breach lookup)
+  if ((sourceIsOcr || sourceIsChat || sourceIsIdentity) && targetIsBreach) {
+    const expectedOut = sourceIsOcr
+      ? HANDLE_IDS.OCR_OUT
+      : sourceIsIdentity
+        ? HANDLE_IDS.IDENTITY_OUT
+        : HANDLE_IDS.CHAT_RESULT_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toBreachIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.BREACH_IN;
+    return fromSourceOut && toBreachIn;
+  }
+
+  // BreachNode -> ChatNode / ResultNode / IdentityNode / PivotNode
+  if (
+    sourceIsBreach &&
+    (targetIsChat || targetIsResult || targetIsIdentity || targetIsPivot)
+  ) {
+    const fromBreachOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.BREACH_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromBreachOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsIdentity
+        ? HANDLE_IDS.IDENTITY_IN
+        : HANDLE_IDS.PIVOT_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromBreachOut && toTargetPort;
   }
 
   return false;

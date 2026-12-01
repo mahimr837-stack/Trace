@@ -36,6 +36,7 @@ import {
   ScanText,
   Server,
   Settings,
+  ShieldAlert,
   Sparkles,
   Terminal,
   Trash2,
@@ -66,6 +67,7 @@ import { ShodanNode } from './components/nodes/ShodanNode';
 import { ArchiveNode } from './components/nodes/ArchiveNode';
 import { IdentityNode } from './components/nodes/IdentityNode';
 import { DomainNode } from './components/nodes/DomainNode';
+import { BreachNode } from './components/nodes/BreachNode';
 import { Dashboard } from './components/Dashboard';
 import { GlobalSettingsModal } from './components/GlobalSettingsModal';
 import { RedBezierEdge } from './components/edges/RedBezierEdge';
@@ -111,6 +113,7 @@ const nodeTypes: NodeTypes = {
   archiveNode: ArchiveNode,
   identityNode: IdentityNode,
   domainNode: DomainNode,
+  breachNode: BreachNode,
 };
 
 const edgeTypes: EdgeTypes = {
@@ -685,6 +688,22 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
 
             <button
               type="button"
+              draggable
+              onDragStart={(e) => handleToolbarNodeDragStart(e, 'breachNode')}
+              onDragEnd={handleToolbarNodeDragEnd}
+              onClick={() => deployNode('breachNode')}
+              aria-label="Add Breach Intel Node"
+              data-testid="add-breach-node-btn"
+              data-node-type="breachNode"
+              title="Click to add or drag onto canvas"
+              className="inline-flex cursor-grab select-none items-center gap-1 rounded-lg px-1 py-1.5 text-[11px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100 hover:text-neutral-900 active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 whitespace-nowrap shrink-0"
+            >
+              <ShieldAlert className="h-3 w-3 text-[#ff4d4d] pointer-events-none" />
+              <span className="pointer-events-none">Breach</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => fitView({ padding: 0.22, duration: 280 })}
               aria-label="Fit canvas to nodes"
               title="Fit canvas to nodes"
@@ -822,7 +841,8 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
               node.type === 'shodanNode' ||
               node.type === 'archiveNode' ||
               node.type === 'identityNode' ||
-              node.type === 'domainNode'
+              node.type === 'domainNode' ||
+              node.type === 'breachNode'
             ) {
               return '#525252';
             }

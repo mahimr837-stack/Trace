@@ -44,6 +44,7 @@ import type {
   ArchiveNodeData,
   IdentityNodeData,
   DomainNodeData,
+  BreachNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -126,6 +127,12 @@ import {
   runBackendDomainRecon,
   sanitizeDomainInput,
 } from '../utils/domainRecon';
+import {
+  buildBreachExposurePrompt,
+  runBackendBreachCheck,
+  sanitizeBreachQuery,
+  USERNAME_BREACH_UNSUPPORTED_MESSAGE,
+} from '../utils/breachIntel';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -447,6 +454,8 @@ interface CanvasState {
   analyzingIdentityFootprintIds: Record<string, boolean>;
   runningDomainReconIds: Record<string, boolean>;
   analyzingDomainInfraIds: Record<string, boolean>;
+  checkingBreachIds: Record<string, boolean>;
+  analyzingBreachExposureIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -502,6 +511,7 @@ interface CanvasState {
   addSuspectNode: (position?: { x: number; y: number }) => void;
   addIdentityNode: (position?: { x: number; y: number }) => void;
   addDomainNode: (position?: { x: number; y: number }) => void;
+  addBreachNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -526,6 +536,7 @@ interface CanvasState {
   updateArchiveNodeData: (nodeId: string, patch: Partial<ArchiveNodeData>) => void;
   updateIdentityNodeData: (nodeId: string, patch: Partial<IdentityNodeData>) => void;
   updateDomainNodeData: (nodeId: string, patch: Partial<DomainNodeData>) => void;
+  updateBreachNodeData: (nodeId: string, patch: Partial<BreachNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -565,6 +576,12 @@ interface CanvasState {
   ) => Promise<{ ok: boolean; error?: string }>;
   analyzeDomainInfrastructureForNode: (
     domainNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  runBreachCheckForNode: (
+    breachNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeBreachExposureForNode: (
+    breachNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
@@ -609,6 +626,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingIdentityFootprintIds: {},
   runningDomainReconIds: {},
   analyzingDomainInfraIds: {},
+  checkingBreachIds: {},
+  analyzingBreachExposureIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1448,6 +1467,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().deployNode('domainNode', position);
   },
 
+  addBreachNode: (position) => {
+    get().deployNode('breachNode', position);
+  },
+
   updateImageNodeTitle: (nodeId, title) => {
     set((state) => ({
       nodes: state.nodes.map((node) => {
@@ -1814,6 +1837,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies DomainNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateBreachNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'breach') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies BreachNodeData,
         };
       }),
     }));
@@ -2896,6 +2934,122 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingDomainInfraIds: {
           ...state.analyzingDomainInfraIds,
           [domainNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runBreachCheckForNode: async (breachNodeId) => {
+    const breachNode = get().nodes.find((n) => n.id === breachNodeId);
+    if (!breachNode || breachNode.data.kind !== 'breach') {
+      return { ok: false, error: 'BreachNode not found.' };
+    }
+
+    const { query, queryType } = breachNode.data;
+    const sanitized = sanitizeBreachQuery(query, queryType);
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error || 'Enter a valid query.' };
+    }
+    // Fail fast client-side: free keyless breach APIs only support emails.
+    if (queryType === 'username') {
+      return { ok: false, error: USERNAME_BREACH_UNSUPPORTED_MESSAGE };
+    }
+
+    set((state) => ({
+      alertMessage: null,
+      checkingBreachIds: { ...state.checkingBreachIds, [breachNodeId]: true },
+    }));
+
+    try {
+      const breaches = await runBackendBreachCheck({
+        query: sanitized.normalized,
+        type: queryType,
+      });
+      get().updateBreachNodeData(breachNodeId, {
+        query: sanitized.normalized,
+        lastCheckedQuery: sanitized.normalized,
+        hasChecked: true,
+        breaches,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : 'Breach check failed.',
+      };
+    } finally {
+      set((state) => ({
+        checkingBreachIds: { ...state.checkingBreachIds, [breachNodeId]: false },
+      }));
+    }
+  },
+
+  analyzeBreachExposureForNode: async (breachNodeId) => {
+    const breachNode = get().nodes.find((n) => n.id === breachNodeId);
+    if (!breachNode || breachNode.data.kind !== 'breach') {
+      return { ok: false, error: 'BreachNode not found.' };
+    }
+    if (breachNode.data.breaches.length === 0) {
+      return {
+        ok: false,
+        error: 'No breach history to analyze. Run a breach check first.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || getProviderMeta(activeProvider).defaultModel;
+
+    set((state) => ({
+      alertMessage: null,
+      analyzingBreachExposureIds: {
+        ...state.analyzingBreachExposureIds,
+        [breachNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildBreachExposurePrompt({
+        query: breachNode.data.lastCheckedQuery || breachNode.data.query,
+        type: breachNode.data.queryType,
+        breaches: breachNode.data.breaches,
+      });
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are an OSINT breach-intelligence analyst. Infer digital footprint, service usage, credential risk, and activity timelines strictly from the supplied breach history. Do not speculate beyond the evidence.',
+        promptText,
+        images: [],
+      });
+
+      get().updateBreachNodeData(breachNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to analyze breach exposure.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((state) => ({
+        analyzingBreachExposureIds: {
+          ...state.analyzingBreachExposureIds,
+          [breachNodeId]: false,
         },
       }));
     }

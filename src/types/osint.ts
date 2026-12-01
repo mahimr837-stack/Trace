@@ -13,6 +13,7 @@ import type {
   IdentitySearchResultItem,
 } from '../utils/identitySearch';
 import type { DomainDnsRecords } from '../utils/domainRecon';
+import type { BreachQueryType, BreachRecord } from '../utils/breachIntel';
 
 export interface OsintProject {
   id: string;
@@ -247,6 +248,18 @@ export interface DomainNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface BreachNodeData {
+  kind: 'breach';
+  title: string;
+  query: string;
+  queryType: BreachQueryType;
+  lastCheckedQuery?: string | null;
+  hasChecked?: boolean;
+  breaches: BreachRecord[];
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -269,7 +282,8 @@ export type OsintNodeData =
   | ShodanNodeData
   | ArchiveNodeData
   | IdentityNodeData
-  | DomainNodeData;
+  | DomainNodeData
+  | BreachNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -294,7 +308,8 @@ export type DeployableOsintNodeType =
   | 'shodanNode'
   | 'archiveNode'
   | 'identityNode'
-  | 'domainNode';
+  | 'domainNode'
+  | 'breachNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];
