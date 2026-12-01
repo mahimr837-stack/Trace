@@ -47,6 +47,7 @@ import type {
   BreachNodeData,
   CryptoNodeData,
   WebNodeData,
+  IpIntelNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -145,6 +146,11 @@ import {
   runBackendWebRecon,
   sanitizeWebReconUrl,
 } from '../utils/webRecon';
+import {
+  buildIpContextPrompt,
+  runBackendIpIntel,
+  validatePublicIp,
+} from '../utils/ipIntel';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -472,6 +478,8 @@ interface CanvasState {
   analyzingCryptoWalletIds: Record<string, boolean>;
   scanningWebIds: Record<string, boolean>;
   analyzingWebArchIds: Record<string, boolean>;
+  analyzingIpIds: Record<string, boolean>;
+  analyzingIpContextIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -530,6 +538,7 @@ interface CanvasState {
   addBreachNode: (position?: { x: number; y: number }) => void;
   addCryptoNode: (position?: { x: number; y: number }) => void;
   addWebNode: (position?: { x: number; y: number }) => void;
+  addIpIntelNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -557,6 +566,7 @@ interface CanvasState {
   updateBreachNodeData: (nodeId: string, patch: Partial<BreachNodeData>) => void;
   updateCryptoNodeData: (nodeId: string, patch: Partial<CryptoNodeData>) => void;
   updateWebNodeData: (nodeId: string, patch: Partial<WebNodeData>) => void;
+  updateIpIntelNodeData: (nodeId: string, patch: Partial<IpIntelNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -615,6 +625,12 @@ interface CanvasState {
   analyzeWebArchitectureForNode: (
     webNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runIpIntelForNode: (
+    ipIntelNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeIpContextForNode: (
+    ipIntelNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -664,6 +680,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingCryptoWalletIds: {},
   scanningWebIds: {},
   analyzingWebArchIds: {},
+  analyzingIpIds: {},
+  analyzingIpContextIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1515,6 +1533,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().deployNode('webNode', position);
   },
 
+  addIpIntelNode: (position) => {
+    get().deployNode('ipIntelNode', position);
+  },
+
   updateImageNodeTitle: (nodeId, title) => {
     set((state) => ({
       nodes: state.nodes.map((node) => {
@@ -1926,6 +1948,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies WebNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateIpIntelNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'ipIntel') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies IpIntelNodeData,
         };
       }),
     }));
@@ -3360,6 +3397,122 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingWebArchIds: {
           ...state.analyzingWebArchIds,
           [webNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runIpIntelForNode: async (ipIntelNodeId) => {
+    const ipNode = get().nodes.find((n) => n.id === ipIntelNodeId);
+    if (!ipNode || ipNode.data.kind !== 'ipIntel') {
+      return { ok: false, error: 'IpIntelNode not found.' };
+    }
+
+    const validation = validatePublicIp(ipNode.data.ipInput);
+    if (!validation.valid) {
+      return {
+        ok: false,
+        error: validation.error || 'Enter a valid public IPv4 or IPv6 address.',
+      };
+    }
+
+    set((state) => ({
+      alertMessage: null,
+      analyzingIpIds: { ...state.analyzingIpIds, [ipIntelNodeId]: true },
+    }));
+
+    try {
+      const intel = await runBackendIpIntel({
+        ip: validation.normalized,
+      });
+
+      get().updateIpIntelNodeData(ipIntelNodeId, {
+        ipInput: intel.ip,
+        lastResult: intel,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'IP intelligence lookup failed.',
+      };
+    } finally {
+      set((state) => ({
+        analyzingIpIds: { ...state.analyzingIpIds, [ipIntelNodeId]: false },
+      }));
+    }
+  },
+
+  analyzeIpContextForNode: async (ipIntelNodeId) => {
+    const ipNode = get().nodes.find((n) => n.id === ipIntelNodeId);
+    if (!ipNode || ipNode.data.kind !== 'ipIntel') {
+      return { ok: false, error: 'IpIntelNode not found.' };
+    }
+
+    if (!ipNode.data.lastResult) {
+      return {
+        ok: false,
+        error: 'Analyze an IP address first before running LLM context analysis.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || getProviderMeta(activeProvider).defaultModel;
+
+    set((state) => ({
+      alertMessage: null,
+      analyzingIpContextIds: {
+        ...state.analyzingIpContextIds,
+        [ipIntelNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildIpContextPrompt(ipNode.data.lastResult);
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are an OSINT network infrastructure analyst. Infer IP classification, hosting/proxy nature, and geolocation vs. registration block discrepancies objectively from the provided telemetry.',
+        promptText,
+        images: [],
+      });
+
+      get().updateIpIntelNodeData(ipIntelNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze IP context.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((state) => ({
+        analyzingIpContextIds: {
+          ...state.analyzingIpContextIds,
+          [ipIntelNodeId]: false,
         },
       }));
     }

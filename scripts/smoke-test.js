@@ -411,6 +411,45 @@ check(
   `HTTP ${webLive[0]}, targetStatus=${webLive[1]?.status}, title=${JSON.stringify(webLive[1]?.meta?.title)}, techs=${webLive[1]?.technologies?.length ?? 0}`,
 );
 
+// 3d-ix. IP Intelligence (/api/osint/ip-intel)
+const ipPrivate = await fetch(`${BASE}/api/osint/ip-intel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ ip: '192.168.1.1' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/ip-intel blocks private IP addresses',
+  ipPrivate[0] === 400 && ipPrivate[1]?.code === 'PRIVATE_IP_BLOCKED',
+  `HTTP ${ipPrivate[0]}, code=${ipPrivate[1]?.code}`,
+);
+
+const ipInvalid = await fetch(`${BASE}/api/osint/ip-intel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ ip: 'not-an-ip' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/ip-intel rejects malformed IP input',
+  ipInvalid[0] === 400 && ipInvalid[1]?.code === 'INVALID_IP',
+  `HTTP ${ipInvalid[0]}, code=${ipInvalid[1]?.code}`,
+);
+
+const ipLive = await fetch(`${BASE}/api/osint/ip-intel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ ip: '8.8.8.8' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/ip-intel returns unified geo + ASN + RDAP data for 8.8.8.8',
+  ipLive[0] === 200 &&
+    ipLive[1]?.ip === '8.8.8.8' &&
+    ipLive[1]?.version === 4 &&
+    typeof ipLive[1]?.geolocation?.country === 'string' &&
+    typeof ipLive[1]?.network?.asn === 'string' &&
+    typeof ipLive[1]?.registration?.cidr === 'string',
+  `HTTP ${ipLive[0]}, country=${ipLive[1]?.geolocation?.country}, asn=${ipLive[1]?.network?.asn}, cidr=${ipLive[1]?.registration?.cidr}`,
+);
+
 // 3e. Local Filesystem Project Persistence (/api/projects/save, /api/projects, /api/projects/:id, DELETE)
 const smokeProjId = `smoke-proj-${Date.now()}`;
 const saveProj = await fetch(`${BASE}/api/projects/save`, {

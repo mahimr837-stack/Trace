@@ -29,6 +29,7 @@ import type {
   BreachNodeData,
   CryptoNodeData,
   WebNodeData,
+  IpIntelNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -63,6 +64,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'breachNode',
   'cryptoNode',
   'webNode',
+  'ipIntelNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -547,6 +549,23 @@ export function createOsintNode(params: {
         } satisfies WebNodeData,
       };
     }
+    case 'ipIntelNode': {
+      const count = existingNodes.filter((n) => n.type === 'ipIntelNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `ipintel-${index}`,
+        type: 'ipIntelNode',
+        position: explicitPosition ?? { x: 620, y: 520 + offset },
+        data: {
+          kind: 'ipIntel',
+          title: `IP Intel ${index}`,
+          ipInput: '',
+          lastResult: null,
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies IpIntelNodeData,
+      };
+    }
   }
 }
 
@@ -589,6 +608,8 @@ export const HANDLE_IDS = {
   CRYPTO_OUT: 'crypto-out',
   WEB_IN: 'web-in',
   WEB_OUT: 'web-out',
+  IP_INTEL_IN: 'ip-intel-in',
+  IP_INTEL_OUT: 'ip-intel-out',
 } as const;
 
 /**
@@ -822,6 +843,8 @@ export function isValidOsintConnection(
   const targetIsCrypto = targetNode.type === 'cryptoNode';
   const sourceIsWeb = sourceNode.type === 'webNode';
   const targetIsWeb = targetNode.type === 'webNode';
+  const sourceIsIpIntel = sourceNode.type === 'ipIntelNode';
+  const targetIsIpIntel = targetNode.type === 'ipIntelNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -1373,6 +1396,66 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromWebOut && toTargetPort;
+  }
+
+  // DomainNode / WebNode / OcrNode / ChatNode / BreachNode -> IpIntelNode
+  if (
+    (sourceIsDomain ||
+      sourceIsWeb ||
+      sourceIsOcr ||
+      sourceIsChat ||
+      sourceIsBreach) &&
+    targetIsIpIntel
+  ) {
+    const expectedOut = sourceIsDomain
+      ? HANDLE_IDS.DOMAIN_OUT
+      : sourceIsWeb
+        ? HANDLE_IDS.WEB_OUT
+        : sourceIsOcr
+          ? HANDLE_IDS.OCR_OUT
+          : sourceIsBreach
+            ? HANDLE_IDS.BREACH_OUT
+            : HANDLE_IDS.CHAT_RESULT_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toIpIntelIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.IP_INTEL_IN;
+    return fromSourceOut && toIpIntelIn;
+  }
+
+  // IpIntelNode -> ChatNode / ResultNode / MapNode / ShodanNode / DomainNode / WebNode
+  if (
+    sourceIsIpIntel &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsMap ||
+      targetIsShodan ||
+      targetIsDomain ||
+      targetIsWeb)
+  ) {
+    const fromIpIntelOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.IP_INTEL_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromIpIntelOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsMap
+        ? HANDLE_IDS.MAP_IN
+        : targetIsShodan
+          ? HANDLE_IDS.SHODAN_IN
+          : targetIsDomain
+            ? HANDLE_IDS.DOMAIN_IN
+            : HANDLE_IDS.WEB_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromIpIntelOut && toTargetPort;
   }
 
   return false;

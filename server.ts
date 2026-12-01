@@ -81,6 +81,11 @@ import {
   sanitizeWebReconUrl,
   WebReconError,
 } from './src/utils/webRecon';
+import {
+  IpIntelError,
+  runIpIntel,
+  validatePublicIp,
+} from './src/utils/ipIntel';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2081,6 +2086,46 @@ export async function startServer() {
       const message =
         error instanceof Error ? error.message : 'Web reconnaissance failed.';
       console.error(`[api] POST /api/osint/web-recon failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side IP Intelligence endpoint (ip-api.com geolocation/ASN + rdap.org registration)
+  app.post('/api/osint/ip-intel', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { ip?: unknown };
+    const rawIp = typeof body.ip === 'string' ? body.ip.trim() : '';
+
+    const validation = validatePublicIp(rawIp);
+    if (!validation.valid) {
+      res.status(400).json({
+        error: validation.error || 'Invalid IP address.',
+        code: validation.code ?? 'INVALID_IP',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/ip-intel received (ip=${validation.normalized}, v${validation.version})`,
+    );
+
+    try {
+      const intel = await runIpIntel({
+        ip: validation.normalized,
+        timeoutMs: 8_000,
+      });
+      console.log(
+        `[api] POST /api/osint/ip-intel succeeded (ip=${intel.ip}, country=${intel.geolocation.country ?? 'n/a'}, cidr=${intel.registration.cidr ?? 'n/a'})`,
+      );
+      res.json(intel);
+    } catch (error) {
+      const status = error instanceof IpIntelError ? error.status : 500;
+      const code =
+        error instanceof IpIntelError ? error.code : 'IP_INTEL_FAILED';
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'IP intelligence lookup failed.';
+      console.error(`[api] POST /api/osint/ip-intel failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

@@ -42,6 +42,7 @@ const DEFAULT_DIMENSIONS_BY_TYPE: Record<string, NodeDimensions> = {
   breachNode: { width: 340, height: 440 },
   cryptoNode: { width: 340, height: 440 },
   webNode: { width: 340, height: 440 },
+  ipIntelNode: { width: 340, height: 460 },
 };
 
 const FALLBACK_NODE_DIMENSIONS: NodeDimensions = {
