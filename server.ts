@@ -95,6 +95,11 @@ import {
   runGitHubCodeRecon,
   sanitizeCodeReconQuery,
 } from './src/utils/codeRecon';
+import {
+  GeoLocateError,
+  runReverseGeocode,
+  validateCoordinates,
+} from './src/utils/geoLocate';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2205,6 +2210,43 @@ export async function startServer() {
       const message =
         error instanceof Error ? error.message : 'GitHub search failed.';
       console.error(`[api] POST /api/osint/code-recon failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Geospatial Intelligence reverse-geocoding endpoint (OpenStreetMap Nominatim)
+  app.post('/api/osint/geo-intel', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { lat?: unknown; lon?: unknown };
+    const validated = validateCoordinates(body.lat, body.lon);
+    if (!validated.valid) {
+      res.status(400).json({
+        error: validated.error,
+        code: 'INVALID_COORDINATES',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/geo-intel received (lat=${validated.lat}, lon=${validated.lon})`,
+    );
+
+    try {
+      const result = await runReverseGeocode({
+        lat: validated.lat,
+        lon: validated.lon,
+        timeoutMs: 10_000,
+      });
+      console.log(
+        `[api] POST /api/osint/geo-intel succeeded (lat=${result.lat}, lon=${result.lon}, country=${result.address.country ?? 'n/a'})`,
+      );
+      res.json(result);
+    } catch (error) {
+      const status = error instanceof GeoLocateError ? error.status : 500;
+      const code =
+        error instanceof GeoLocateError ? error.code : 'GEO_INTEL_FAILED';
+      const message =
+        error instanceof Error ? error.message : 'Reverse geocoding failed.';
+      console.error(`[api] POST /api/osint/geo-intel failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

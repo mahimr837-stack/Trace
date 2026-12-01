@@ -50,6 +50,7 @@ import type {
   IpIntelNodeData,
   PhoneNodeData,
   CodeNodeData,
+  GeoNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -162,6 +163,11 @@ import {
   runBackendCodeRecon,
   sanitizeCodeReconQuery,
 } from '../utils/codeRecon';
+import {
+  buildGeoTerrainPrompt,
+  runBackendGeoIntel,
+  validateCoordinates,
+} from '../utils/geoLocate';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -495,6 +501,8 @@ interface CanvasState {
   analyzingPhoneContextIds: Record<string, boolean>;
   searchingCodeIds: Record<string, boolean>;
   analyzingCodeFootprintIds: Record<string, boolean>;
+  geocodingGeoIds: Record<string, boolean>;
+  analyzingGeoTerrainIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -556,6 +564,7 @@ interface CanvasState {
   addIpIntelNode: (position?: { x: number; y: number }) => void;
   addPhoneNode: (position?: { x: number; y: number }) => void;
   addCodeNode: (position?: { x: number; y: number }) => void;
+  addGeoNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -586,6 +595,7 @@ interface CanvasState {
   updateIpIntelNodeData: (nodeId: string, patch: Partial<IpIntelNodeData>) => void;
   updatePhoneNodeData: (nodeId: string, patch: Partial<PhoneNodeData>) => void;
   updateCodeNodeData: (nodeId: string, patch: Partial<CodeNodeData>) => void;
+  updateGeoNodeData: (nodeId: string, patch: Partial<GeoNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -662,6 +672,12 @@ interface CanvasState {
   analyzeCodeFootprintForNode: (
     codeNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runGeoLocateForNode: (
+    geoNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeGeoTerrainForNode: (
+    geoNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -717,6 +733,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingPhoneContextIds: {},
   searchingCodeIds: {},
   analyzingCodeFootprintIds: {},
+  geocodingGeoIds: {},
+  analyzingGeoTerrainIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1580,6 +1598,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().deployNode('codeNode', position);
   },
 
+  addGeoNode: (position) => {
+    get().deployNode('geoNode', position);
+  },
+
   updateImageNodeTitle: (nodeId, title) => {
     set((state) => ({
       nodes: state.nodes.map((node) => {
@@ -2036,6 +2058,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies CodeNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateGeoNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'geo') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies GeoNodeData,
         };
       }),
     }));
@@ -3832,6 +3869,124 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingCodeFootprintIds: {
           ...state.analyzingCodeFootprintIds,
           [codeNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runGeoLocateForNode: async (geoNodeId) => {
+    const geoNode = get().nodes.find((n) => n.id === geoNodeId);
+    if (!geoNode || geoNode.data.kind !== 'geo') {
+      return { ok: false, error: 'GeoNode not found.' };
+    }
+
+    const validated = validateCoordinates(
+      geoNode.data.latInput,
+      geoNode.data.lonInput,
+    );
+    if (!validated.valid) {
+      return { ok: false, error: validated.error };
+    }
+
+    set((state) => ({
+      alertMessage: null,
+      geocodingGeoIds: { ...state.geocodingGeoIds, [geoNodeId]: true },
+    }));
+
+    try {
+      const result = await runBackendGeoIntel({
+        lat: validated.lat,
+        lon: validated.lon,
+      });
+
+      get().updateGeoNodeData(geoNodeId, {
+        latInput: String(result.lat),
+        lonInput: String(result.lon),
+        lastResult: result,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Reverse geocoding failed.',
+      };
+    } finally {
+      set((state) => ({
+        geocodingGeoIds: { ...state.geocodingGeoIds, [geoNodeId]: false },
+      }));
+    }
+  },
+
+  analyzeGeoTerrainForNode: async (geoNodeId) => {
+    const geoNode = get().nodes.find((n) => n.id === geoNodeId);
+    if (!geoNode || geoNode.data.kind !== 'geo') {
+      return { ok: false, error: 'GeoNode not found.' };
+    }
+
+    if (!geoNode.data.lastResult) {
+      return {
+        ok: false,
+        error: 'Analyze a coordinate location first before running terrain analysis.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || getProviderMeta(activeProvider).defaultModel;
+
+    set((state) => ({
+      alertMessage: null,
+      analyzingGeoTerrainIds: {
+        ...state.analyzingGeoTerrainIds,
+        [geoNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildGeoTerrainPrompt(geoNode.data.lastResult);
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a geospatial intelligence (GEOINT) analyst. Infer land use, surroundings, and strategic or geographic significance objectively from the provided address and coordinates.',
+        promptText,
+        images: [],
+      });
+
+      get().updateGeoNodeData(geoNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze terrain context.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((state) => ({
+        analyzingGeoTerrainIds: {
+          ...state.analyzingGeoTerrainIds,
+          [geoNodeId]: false,
         },
       }));
     }

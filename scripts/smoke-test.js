@@ -530,6 +530,33 @@ check(
   `HTTP ${codeRepos[0]}, count=${Array.isArray(codeRepos[1]) ? codeRepos[1].length : codeRepos[1]?.code}`,
 );
 
+// 3d-geo. Geospatial Intelligence Reverse-Geocoding Endpoint (/api/osint/geo-intel)
+const geoInvalid = await fetch(`${BASE}/api/osint/geo-intel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ lat: 200, lon: 0 }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/geo-intel rejects out-of-range coordinates (400)',
+  geoInvalid[0] === 400 && geoInvalid[1]?.code === 'INVALID_COORDINATES',
+  `HTTP ${geoInvalid[0]}, code=${geoInvalid[1]?.code}`,
+);
+
+const geoValid = await fetch(`${BASE}/api/osint/geo-intel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ lat: 48.8584, lon: 2.2945 }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/geo-intel reverse-geocodes Eiffel Tower via Nominatim',
+  (geoValid[0] === 200 &&
+    geoValid[1]?.address?.country === 'France' &&
+    Boolean(geoValid[1]?.display_name)) ||
+    geoValid[0] === 429 ||
+    geoValid[0] === 504,
+  `HTTP ${geoValid[0]}, country=${geoValid[1]?.address?.country ?? geoValid[1]?.code}`,
+);
+
 // 3e. Local Filesystem Project Persistence (/api/projects/save, /api/projects, /api/projects/:id, DELETE)
 const smokeProjId = `smoke-proj-${Date.now()}`;
 const saveProj = await fetch(`${BASE}/api/projects/save`, {

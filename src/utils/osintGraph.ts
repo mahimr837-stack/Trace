@@ -32,6 +32,7 @@ import type {
   IpIntelNodeData,
   PhoneNodeData,
   CodeNodeData,
+  GeoNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -69,6 +70,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'ipIntelNode',
   'phoneNode',
   'codeNode',
+  'geoNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -609,6 +611,24 @@ export function createOsintNode(params: {
         } satisfies CodeNodeData,
       };
     }
+    case 'geoNode': {
+      const count = existingNodes.filter((n) => n.type === 'geoNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `geo-${index}`,
+        type: 'geoNode',
+        position: explicitPosition ?? { x: 740, y: 580 + offset },
+        data: {
+          kind: 'geo',
+          title: `Geo Locate ${index}`,
+          latInput: '',
+          lonInput: '',
+          lastResult: null,
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies GeoNodeData,
+      };
+    }
   }
 }
 
@@ -657,6 +677,8 @@ export const HANDLE_IDS = {
   PHONE_OUT: 'phone-out',
   CODE_IN: 'code-in',
   CODE_OUT: 'code-out',
+  GEO_IN: 'geo-in',
+  GEO_OUT: 'geo-out',
 } as const;
 
 /**
@@ -896,6 +918,8 @@ export function isValidOsintConnection(
   const targetIsPhone = targetNode.type === 'phoneNode';
   const sourceIsCode = sourceNode.type === 'codeNode';
   const targetIsCode = targetNode.type === 'codeNode';
+  const sourceIsGeo = sourceNode.type === 'geoNode';
+  const targetIsGeo = targetNode.type === 'geoNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -1624,6 +1648,62 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromCodeOut && toTargetPort;
+  }
+
+  // ExifNode / IpIntelNode / PhoneNode / OcrNode / ChatNode -> GeoNode
+  if (
+    (sourceIsExif ||
+      sourceIsIpIntel ||
+      sourceIsPhone ||
+      sourceIsOcr ||
+      sourceIsChat) &&
+    targetIsGeo
+  ) {
+    const expectedOut = sourceIsExif
+      ? HANDLE_IDS.EXIF_OUT
+      : sourceIsIpIntel
+        ? HANDLE_IDS.IP_INTEL_OUT
+        : sourceIsPhone
+          ? HANDLE_IDS.PHONE_OUT
+          : sourceIsOcr
+            ? HANDLE_IDS.OCR_OUT
+            : HANDLE_IDS.CHAT_RESULT_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toGeoIn =
+      !connection.targetHandle || connection.targetHandle === HANDLE_IDS.GEO_IN;
+    return fromSourceOut && toGeoIn;
+  }
+
+  // GeoNode -> ChatNode / ResultNode / MapNode / WebNode / DomainNode
+  if (
+    sourceIsGeo &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsMap ||
+      targetIsWeb ||
+      targetIsDomain)
+  ) {
+    const fromGeoOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.GEO_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromGeoOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsMap
+        ? HANDLE_IDS.MAP_IN
+        : targetIsWeb
+          ? HANDLE_IDS.WEB_IN
+          : HANDLE_IDS.DOMAIN_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromGeoOut && toTargetPort;
   }
 
   return false;

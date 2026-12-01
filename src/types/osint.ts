@@ -22,6 +22,7 @@ import type {
   CodeReconResultItem,
   CodeReconType,
 } from '../utils/codeRecon';
+import type { GeoLocateResult } from '../utils/geoLocate';
 
 export interface OsintProject {
   id: string;
@@ -319,6 +320,16 @@ export interface CodeNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface GeoNodeData {
+  kind: 'geo';
+  title: string;
+  latInput: string;
+  lonInput: string;
+  lastResult: GeoLocateResult | null;
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -347,7 +358,8 @@ export type OsintNodeData =
   | WebNodeData
   | IpIntelNodeData
   | PhoneNodeData
-  | CodeNodeData;
+  | CodeNodeData
+  | GeoNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -378,7 +390,8 @@ export type DeployableOsintNodeType =
   | 'webNode'
   | 'ipIntelNode'
   | 'phoneNode'
-  | 'codeNode';
+  | 'codeNode'
+  | 'geoNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];
