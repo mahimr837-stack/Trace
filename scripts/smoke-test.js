@@ -222,6 +222,37 @@ check(
   `HTTP ${reverseLocal[0]}, count=${reverseLocal[1]?.results?.length ?? 0}`,
 );
 
+// 3d-iv. Identity Resolution Enumeration (/api/osint/identity-search)
+const identityBad = await fetch(`${BASE}/api/osint/identity-search`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ query: '', type: 'username' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/identity-search rejects empty query',
+  identityBad[0] === 400 && typeof identityBad[1]?.error === 'string',
+  `HTTP ${identityBad[0]}`,
+);
+
+const identityLive = await fetch(`${BASE}/api/osint/identity-search`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ query: 'octocat', type: 'username' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/identity-search enumerates octocat (GitHub found)',
+  identityLive[0] === 200 &&
+    Array.isArray(identityLive[1]) &&
+    identityLive[1].length >= 7 &&
+    identityLive[1].some(
+      (item) =>
+        item.platform === 'GitHub' &&
+        item.url === 'https://github.com/octocat' &&
+        item.status === 'found',
+    ),
+  `HTTP ${identityLive[0]}, platforms=${Array.isArray(identityLive[1]) ? identityLive[1].length : 0}`,
+);
+
 // 3e. Local Filesystem Project Persistence (/api/projects/save, /api/projects, /api/projects/:id, DELETE)
 const smokeProjId = `smoke-proj-${Date.now()}`;
 const saveProj = await fetch(`${BASE}/api/projects/save`, {

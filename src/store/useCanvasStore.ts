@@ -42,6 +42,7 @@ import type {
   SuspectNodeData,
   ShodanNodeData,
   ArchiveNodeData,
+  IdentityNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -114,6 +115,11 @@ import {
 } from '../utils/projectApi';
 import { buildImageOsintAnalysisPrompt } from '../utils/imageMeta';
 import { buildReverseSearchSynthesisPrompt } from '../utils/reverseSearch';
+import {
+  buildIdentityFootprintPrompt,
+  runBackendIdentitySearch,
+  sanitizeIdentityQuery,
+} from '../utils/identitySearch';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -431,6 +437,8 @@ interface CanvasState {
   analyzingChatIds: Record<string, boolean>;
   analyzingImageOsintIds: Record<string, boolean>;
   synthesizingReverseSearchIds: Record<string, boolean>;
+  enumeratingIdentityIds: Record<string, boolean>;
+  analyzingIdentityFootprintIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -484,6 +492,7 @@ interface CanvasState {
   addPivotNode: (position?: { x: number; y: number }) => void;
   addDopplerNode: (position?: { x: number; y: number }) => void;
   addSuspectNode: (position?: { x: number; y: number }) => void;
+  addIdentityNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -506,6 +515,7 @@ interface CanvasState {
   updateSuspectNodeData: (nodeId: string, patch: Partial<SuspectNodeData>) => void;
   updateShodanNodeData: (nodeId: string, patch: Partial<ShodanNodeData>) => void;
   updateArchiveNodeData: (nodeId: string, patch: Partial<ArchiveNodeData>) => void;
+  updateIdentityNodeData: (nodeId: string, patch: Partial<IdentityNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -533,6 +543,12 @@ interface CanvasState {
   ) => Promise<{ ok: boolean; error?: string }>;
   synthesizeReverseSearchForNode: (
     imageNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  runIdentitySearchForNode: (
+    identityNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeIdentityFootprintForNode: (
+    identityNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
@@ -573,6 +589,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingChatIds: {},
   analyzingImageOsintIds: {},
   synthesizingReverseSearchIds: {},
+  enumeratingIdentityIds: {},
+  analyzingIdentityFootprintIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1404,6 +1422,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().deployNode('suspectNode', position);
   },
 
+  addIdentityNode: (position) => {
+    get().deployNode('identityNode', position);
+  },
+
   updateImageNodeTitle: (nodeId, title) => {
     set((state) => ({
       nodes: state.nodes.map((node) => {
@@ -1740,6 +1762,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies ArchiveNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateIdentityNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'identity') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies IdentityNodeData,
         };
       }),
     }));
@@ -2555,6 +2592,138 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         synthesizingReverseSearchIds: {
           ...state.synthesizingReverseSearchIds,
           [imageNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runIdentitySearchForNode: async (identityNodeId) => {
+    const initialState = get();
+    const identityNode = initialState.nodes.find((n) => n.id === identityNodeId);
+    if (!identityNode || identityNode.data.kind !== 'identity') {
+      return { ok: false, error: 'IdentityNode not found.' };
+    }
+
+    const sanitized = sanitizeIdentityQuery(
+      identityNode.data.query,
+      identityNode.data.queryType,
+    );
+    if (!sanitized.valid) {
+      const msg = sanitized.error || 'Enter a valid username or email address.';
+      return { ok: false, error: msg };
+    }
+
+    set((state) => ({
+      alertMessage: null,
+      enumeratingIdentityIds: {
+        ...state.enumeratingIdentityIds,
+        [identityNodeId]: true,
+      },
+    }));
+
+    try {
+      const results = await runBackendIdentitySearch({
+        query: sanitized.normalized,
+        type: identityNode.data.queryType,
+      });
+
+      get().updateIdentityNodeData(identityNodeId, {
+        query: sanitized.normalized,
+        lastCheckedQuery: sanitized.normalized,
+        results,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Identity enumeration failed.';
+      return { ok: false, error: message };
+    } finally {
+      set((state) => ({
+        enumeratingIdentityIds: {
+          ...state.enumeratingIdentityIds,
+          [identityNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeIdentityFootprintForNode: async (identityNodeId) => {
+    const initialState = get();
+    const identityNode = initialState.nodes.find((n) => n.id === identityNodeId);
+    if (!identityNode || identityNode.data.kind !== 'identity') {
+      return { ok: false, error: 'IdentityNode not found.' };
+    }
+
+    const foundHits = identityNode.data.results.filter(
+      (item) => item.status === 'found',
+    );
+    if (foundHits.length === 0) {
+      const msg =
+        'No confirmed platform registrations to analyze. Run enumeration first.';
+      return { ok: false, error: msg };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((state) => ({
+      alertMessage: null,
+      analyzingIdentityFootprintIds: {
+        ...state.analyzingIdentityFootprintIds,
+        [identityNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildIdentityFootprintPrompt({
+        query: identityNode.data.lastCheckedQuery || identityNode.data.query,
+        type: identityNode.data.queryType,
+        results: identityNode.data.results,
+      });
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are an OSINT identity resolution and digital footprint analyst. Infer persona traits, interests, profession, and regional indicators objectively based strictly on confirmed platform registrations.',
+        promptText,
+        images: [],
+      });
+
+      get().updateIdentityNodeData(identityNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze identity footprint.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((state) => ({
+        analyzingIdentityFootprintIds: {
+          ...state.analyzingIdentityFootprintIds,
+          [identityNodeId]: false,
         },
       }));
     }

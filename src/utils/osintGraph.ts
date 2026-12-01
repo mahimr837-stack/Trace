@@ -24,6 +24,7 @@ import type {
   SuspectNodeData,
   ShodanNodeData,
   ArchiveNodeData,
+  IdentityNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -53,6 +54,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'suspectNode',
   'shodanNode',
   'archiveNode',
+  'identityNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -443,6 +445,25 @@ export function createOsintNode(params: {
         } satisfies ArchiveNodeData,
       };
     }
+    case 'identityNode': {
+      const count = existingNodes.filter((n) => n.type === 'identityNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `identity-${index}`,
+        type: 'identityNode',
+        position: explicitPosition ?? { x: 420, y: 420 + offset },
+        data: {
+          kind: 'identity',
+          title: `Identity Resolution ${index}`,
+          query: '',
+          queryType: 'username',
+          lastCheckedQuery: null,
+          results: [],
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies IdentityNodeData,
+      };
+    }
   }
 }
 
@@ -475,6 +496,8 @@ export const HANDLE_IDS = {
   SUSPECT_OUT: 'suspect-out',
   SHODAN_IN: 'shodan-in',
   ARCHIVE_IN: 'archive-in',
+  IDENTITY_IN: 'identity-in',
+  IDENTITY_OUT: 'identity-out',
 } as const;
 
 /**
@@ -698,6 +721,8 @@ export function isValidOsintConnection(
   const targetIsSuspect = targetNode.type === 'suspectNode';
   const targetIsShodan = targetNode.type === 'shodanNode';
   const targetIsArchive = targetNode.type === 'archiveNode';
+  const sourceIsIdentity = sourceNode.type === 'identityNode';
+  const targetIsIdentity = targetNode.type === 'identityNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -994,6 +1019,51 @@ export function isValidOsintConnection(
       !connection.targetHandle ||
       connection.targetHandle === HANDLE_IDS.SHODAN_IN;
     return fromSourceOut && toShodanIn;
+  }
+
+  // ImageNode / CropNode / OcrNode / ChatNode -> IdentityNode
+  if (
+    (sourceIsImage || sourceIsCrop || sourceIsOcr || sourceIsChat) &&
+    targetIsIdentity
+  ) {
+    const expectedOut = sourceIsImage
+      ? HANDLE_IDS.IMAGE_RIGHT_OUT
+      : sourceIsCrop
+        ? HANDLE_IDS.CROP_OUT
+        : sourceIsOcr
+          ? HANDLE_IDS.OCR_OUT
+          : HANDLE_IDS.CHAT_RESULT_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toIdentityIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.IDENTITY_IN;
+    return fromSourceOut && toIdentityIn;
+  }
+
+  // IdentityNode -> ChatNode / ResultNode / ArchiveNode / PivotNode
+  if (
+    sourceIsIdentity &&
+    (targetIsChat || targetIsResult || targetIsArchive || targetIsPivot)
+  ) {
+    const fromIdentityOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.IDENTITY_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromIdentityOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsArchive
+        ? HANDLE_IDS.ARCHIVE_IN
+        : HANDLE_IDS.PIVOT_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromIdentityOut && toTargetPort;
   }
 
   return false;

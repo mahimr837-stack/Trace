@@ -8,6 +8,10 @@ import type { ShodanHostResult } from '../utils/shodanOsint';
 import type { ArchiveSnapshot } from '../utils/archiveOsint';
 import type { ExtractedImageMetadata } from '../utils/imageMeta';
 import type { ReverseImageSearchResult } from '../utils/reverseSearch';
+import type {
+  IdentityQueryType,
+  IdentitySearchResultItem,
+} from '../utils/identitySearch';
 
 export interface OsintProject {
   id: string;
@@ -219,6 +223,17 @@ export interface ArchiveNodeData {
   snapshots: ArchiveSnapshot[];
 }
 
+export interface IdentityNodeData {
+  kind: 'identity';
+  title: string;
+  query: string;
+  queryType: IdentityQueryType;
+  lastCheckedQuery?: string | null;
+  results: IdentitySearchResultItem[];
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -239,7 +254,8 @@ export type OsintNodeData =
   | DopplerNodeData
   | SuspectNodeData
   | ShodanNodeData
-  | ArchiveNodeData;
+  | ArchiveNodeData
+  | IdentityNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -262,7 +278,8 @@ export type DeployableOsintNodeType =
   | 'dopplerNode'
   | 'suspectNode'
   | 'shodanNode'
-  | 'archiveNode';
+  | 'archiveNode'
+  | 'identityNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

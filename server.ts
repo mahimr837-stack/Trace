@@ -54,6 +54,11 @@ import {
   type ReverseImageEngineId,
   type ReverseImageSearchResult,
 } from './src/utils/reverseSearch';
+import {
+  enumerateIdentity,
+  sanitizeIdentityQuery,
+  type IdentityQueryType,
+} from './src/utils/identitySearch';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -1833,6 +1838,49 @@ export async function startServer() {
       results,
       isPublicUrl,
     });
+  });
+
+  // Server-side Identity Resolution (Username / Email Enumeration) endpoint
+  app.post('/api/osint/identity-search', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      query?: unknown;
+      type?: unknown;
+    };
+    const rawQuery = typeof body.query === 'string' ? body.query.trim() : '';
+    const queryType: IdentityQueryType =
+      body.type === 'email' ? 'email' : 'username';
+
+    const sanitized = sanitizeIdentityQuery(rawQuery, queryType);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error || 'Invalid query.',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/identity-search received (type=${queryType}, query=${sanitized.normalized})`,
+    );
+
+    try {
+      const results = await enumerateIdentity({
+        query: sanitized.normalized,
+        type: queryType,
+        timeoutMs: 5_000,
+      });
+      const foundCount = results.filter((r) => r.status === 'found').length;
+      console.log(
+        `[api] POST /api/osint/identity-search succeeded (type=${queryType}, checked=${results.length}, found=${foundCount})`,
+      );
+      res.json(results);
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Identity enumeration failed.';
+      console.error(`[api] POST /api/osint/identity-search failed: ${message}`);
+      res.status(500).json({ error: message });
+    }
   });
 
   // Server-side Target / Suspect Composite Image Generation endpoint (Google Imagen 3 & OpenAI DALL-E 3)

@@ -37,6 +37,7 @@ const DEFAULT_DIMENSIONS_BY_TYPE: Record<string, NodeDimensions> = {
   pivotNode: { width: 320, height: 300 },
   dopplerNode: { width: 384, height: 420 },
   suspectNode: { width: 420, height: 460 },
+  identityNode: { width: 320, height: 380 },
 };
 
 const FALLBACK_NODE_DIMENSIONS: NodeDimensions = {
