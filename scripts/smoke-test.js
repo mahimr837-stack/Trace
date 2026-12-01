@@ -490,6 +490,46 @@ check(
   `HTTP ${phoneUk[0]}, e164=${phoneUk[1]?.e164}, type=${phoneUk[1]?.lineType}`,
 );
 
+// 3d-xi. Code Repository & Developer Intelligence (/api/osint/code-recon)
+const codeBad = await fetch(`${BASE}/api/osint/code-recon`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ query: '', type: 'repo' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/code-recon rejects empty query',
+  codeBad[0] === 400 && codeBad[1]?.code === 'INVALID_QUERY',
+  `HTTP ${codeBad[0]}, code=${codeBad[1]?.code}`,
+);
+
+const codeUsers = await fetch(`${BASE}/api/osint/code-recon`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ query: 'octocat', type: 'user' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/code-recon searches GitHub users (octocat)',
+  (codeUsers[0] === 200 &&
+    Array.isArray(codeUsers[1]) &&
+    codeUsers[1].some((u) => u.login?.toLowerCase() === 'octocat')) ||
+    (codeUsers[0] === 429 && codeUsers[1]?.code === 'GITHUB_RATE_LIMITED'),
+  `HTTP ${codeUsers[0]}, count=${Array.isArray(codeUsers[1]) ? codeUsers[1].length : codeUsers[1]?.code}`,
+);
+
+const codeRepos = await fetch(`${BASE}/api/osint/code-recon`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ query: 'user:octocat Hello-World', type: 'repo' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/code-recon searches GitHub repositories (octocat/Hello-World)',
+  (codeRepos[0] === 200 &&
+    Array.isArray(codeRepos[1]) &&
+    codeRepos[1].some((r) => r.full_name === 'octocat/Hello-World')) ||
+    (codeRepos[0] === 429 && codeRepos[1]?.code === 'GITHUB_RATE_LIMITED'),
+  `HTTP ${codeRepos[0]}, count=${Array.isArray(codeRepos[1]) ? codeRepos[1].length : codeRepos[1]?.code}`,
+);
+
 // 3e. Local Filesystem Project Persistence (/api/projects/save, /api/projects, /api/projects/:id, DELETE)
 const smokeProjId = `smoke-proj-${Date.now()}`;
 const saveProj = await fetch(`${BASE}/api/projects/save`, {

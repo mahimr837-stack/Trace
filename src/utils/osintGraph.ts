@@ -31,6 +31,7 @@ import type {
   WebNodeData,
   IpIntelNodeData,
   PhoneNodeData,
+  CodeNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -67,6 +68,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'webNode',
   'ipIntelNode',
   'phoneNode',
+  'codeNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -586,6 +588,27 @@ export function createOsintNode(params: {
         } satisfies PhoneNodeData,
       };
     }
+    case 'codeNode': {
+      const count = existingNodes.filter((n) => n.type === 'codeNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `code-${index}`,
+        type: 'codeNode',
+        position: explicitPosition ?? { x: 700, y: 560 + offset },
+        data: {
+          kind: 'code',
+          title: `Code Recon ${index}`,
+          query: '',
+          searchType: 'repo',
+          lastCheckedQuery: null,
+          lastSearchType: null,
+          hasSearched: false,
+          results: [],
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies CodeNodeData,
+      };
+    }
   }
 }
 
@@ -632,6 +655,8 @@ export const HANDLE_IDS = {
   IP_INTEL_OUT: 'ip-intel-out',
   PHONE_IN: 'phone-in',
   PHONE_OUT: 'phone-out',
+  CODE_IN: 'code-in',
+  CODE_OUT: 'code-out',
 } as const;
 
 /**
@@ -869,6 +894,8 @@ export function isValidOsintConnection(
   const targetIsIpIntel = targetNode.type === 'ipIntelNode';
   const sourceIsPhone = sourceNode.type === 'phoneNode';
   const targetIsPhone = targetNode.type === 'phoneNode';
+  const sourceIsCode = sourceNode.type === 'codeNode';
+  const targetIsCode = targetNode.type === 'codeNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -1531,6 +1558,72 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromPhoneOut && toTargetPort;
+  }
+
+  // IdentityNode / DomainNode / WebNode / BreachNode / OcrNode / ChatNode -> CodeNode
+  if (
+    (sourceIsIdentity ||
+      sourceIsDomain ||
+      sourceIsWeb ||
+      sourceIsBreach ||
+      sourceIsOcr ||
+      sourceIsChat) &&
+    targetIsCode
+  ) {
+    const expectedOut = sourceIsIdentity
+      ? HANDLE_IDS.IDENTITY_OUT
+      : sourceIsDomain
+        ? HANDLE_IDS.DOMAIN_OUT
+        : sourceIsWeb
+          ? HANDLE_IDS.WEB_OUT
+          : sourceIsBreach
+            ? HANDLE_IDS.BREACH_OUT
+            : sourceIsOcr
+              ? HANDLE_IDS.OCR_OUT
+              : HANDLE_IDS.CHAT_RESULT_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toCodeIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.CODE_IN;
+    return fromSourceOut && toCodeIn;
+  }
+
+  // CodeNode -> ChatNode / ResultNode / IdentityNode / DomainNode / WebNode / BreachNode / PivotNode
+  if (
+    sourceIsCode &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsIdentity ||
+      targetIsDomain ||
+      targetIsWeb ||
+      targetIsBreach ||
+      targetIsPivot)
+  ) {
+    const fromCodeOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.CODE_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromCodeOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsIdentity
+        ? HANDLE_IDS.IDENTITY_IN
+        : targetIsDomain
+          ? HANDLE_IDS.DOMAIN_IN
+          : targetIsWeb
+            ? HANDLE_IDS.WEB_IN
+            : targetIsBreach
+              ? HANDLE_IDS.BREACH_IN
+              : HANDLE_IDS.PIVOT_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromCodeOut && toTargetPort;
   }
 
   return false;

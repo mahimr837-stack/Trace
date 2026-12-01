@@ -49,6 +49,7 @@ import type {
   WebNodeData,
   IpIntelNodeData,
   PhoneNodeData,
+  CodeNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -156,6 +157,11 @@ import {
   buildPhoneContextPrompt,
   runBackendPhoneIntel,
 } from '../utils/phoneIntel';
+import {
+  buildCodeFootprintPrompt,
+  runBackendCodeRecon,
+  sanitizeCodeReconQuery,
+} from '../utils/codeRecon';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -487,6 +493,8 @@ interface CanvasState {
   analyzingIpContextIds: Record<string, boolean>;
   analyzingPhoneIds: Record<string, boolean>;
   analyzingPhoneContextIds: Record<string, boolean>;
+  searchingCodeIds: Record<string, boolean>;
+  analyzingCodeFootprintIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -547,6 +555,7 @@ interface CanvasState {
   addWebNode: (position?: { x: number; y: number }) => void;
   addIpIntelNode: (position?: { x: number; y: number }) => void;
   addPhoneNode: (position?: { x: number; y: number }) => void;
+  addCodeNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -576,6 +585,7 @@ interface CanvasState {
   updateWebNodeData: (nodeId: string, patch: Partial<WebNodeData>) => void;
   updateIpIntelNodeData: (nodeId: string, patch: Partial<IpIntelNodeData>) => void;
   updatePhoneNodeData: (nodeId: string, patch: Partial<PhoneNodeData>) => void;
+  updateCodeNodeData: (nodeId: string, patch: Partial<CodeNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -646,6 +656,12 @@ interface CanvasState {
   analyzePhoneContextForNode: (
     phoneNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runCodeReconForNode: (
+    codeNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeCodeFootprintForNode: (
+    codeNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -699,6 +715,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingIpContextIds: {},
   analyzingPhoneIds: {},
   analyzingPhoneContextIds: {},
+  searchingCodeIds: {},
+  analyzingCodeFootprintIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1558,6 +1576,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().deployNode('phoneNode', position);
   },
 
+  addCodeNode: (position) => {
+    get().deployNode('codeNode', position);
+  },
+
   updateImageNodeTitle: (nodeId, title) => {
     set((state) => ({
       nodes: state.nodes.map((node) => {
@@ -1999,6 +2021,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies PhoneNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateCodeNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'code') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies CodeNodeData,
         };
       }),
     }));
@@ -3670,6 +3707,131 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingPhoneContextIds: {
           ...state.analyzingPhoneContextIds,
           [phoneNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runCodeReconForNode: async (codeNodeId) => {
+    const codeNode = get().nodes.find((n) => n.id === codeNodeId);
+    if (!codeNode || codeNode.data.kind !== 'code') {
+      return { ok: false, error: 'CodeNode not found.' };
+    }
+
+    const sanitized = sanitizeCodeReconQuery(
+      codeNode.data.query,
+      codeNode.data.searchType,
+    );
+    if (!sanitized.valid) {
+      return {
+        ok: false,
+        error: sanitized.error || 'Enter a valid GitHub search query.',
+      };
+    }
+
+    set((state) => ({
+      alertMessage: null,
+      searchingCodeIds: { ...state.searchingCodeIds, [codeNodeId]: true },
+    }));
+
+    try {
+      const results = await runBackendCodeRecon({
+        query: sanitized.query,
+        type: sanitized.type,
+      });
+
+      get().updateCodeNodeData(codeNodeId, {
+        query: sanitized.query,
+        lastCheckedQuery: sanitized.query,
+        lastSearchType: sanitized.type,
+        hasSearched: true,
+        results,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error ? error.message : 'GitHub search failed.',
+      };
+    } finally {
+      set((state) => ({
+        searchingCodeIds: { ...state.searchingCodeIds, [codeNodeId]: false },
+      }));
+    }
+  },
+
+  analyzeCodeFootprintForNode: async (codeNodeId) => {
+    const codeNode = get().nodes.find((n) => n.id === codeNodeId);
+    if (!codeNode || codeNode.data.kind !== 'code') {
+      return { ok: false, error: 'CodeNode not found.' };
+    }
+
+    if (codeNode.data.results.length === 0) {
+      return {
+        ok: false,
+        error: 'Run a GitHub search with results first before analyzing footprint.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || getProviderMeta(activeProvider).defaultModel;
+
+    set((state) => ({
+      alertMessage: null,
+      analyzingCodeFootprintIds: {
+        ...state.analyzingCodeFootprintIds,
+        [codeNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildCodeFootprintPrompt({
+        query: codeNode.data.lastCheckedQuery || codeNode.data.query,
+        type: codeNode.data.lastSearchType || codeNode.data.searchType,
+        results: codeNode.data.results,
+      });
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a developer intelligence and code-repository OSINT analyst. Infer technical focus, primary languages, and operational security posture strictly from the supplied GitHub search results.',
+        promptText,
+        images: [],
+      });
+
+      get().updateCodeNodeData(codeNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze developer footprint.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((state) => ({
+        analyzingCodeFootprintIds: {
+          ...state.analyzingCodeFootprintIds,
+          [codeNodeId]: false,
         },
       }));
     }

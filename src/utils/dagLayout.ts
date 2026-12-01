@@ -44,6 +44,7 @@ const DEFAULT_DIMENSIONS_BY_TYPE: Record<string, NodeDimensions> = {
   webNode: { width: 340, height: 440 },
   ipIntelNode: { width: 340, height: 460 },
   phoneNode: { width: 340, height: 440 },
+  codeNode: { width: 340, height: 440 },
 };
 
 const FALLBACK_NODE_DIMENSIONS: NodeDimensions = {

@@ -18,6 +18,10 @@ import type { CryptoNetwork, CryptoReconResult } from '../utils/cryptoRecon';
 import type { WebReconResult } from '../utils/webRecon';
 import type { IpIntelResult } from '../utils/ipIntel';
 import type { PhoneIntelResult } from '../utils/phoneIntel';
+import type {
+  CodeReconResultItem,
+  CodeReconType,
+} from '../utils/codeRecon';
 
 export interface OsintProject {
   id: string;
@@ -302,6 +306,19 @@ export interface PhoneNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface CodeNodeData {
+  kind: 'code';
+  title: string;
+  query: string;
+  searchType: CodeReconType;
+  lastCheckedQuery?: string | null;
+  lastSearchType?: CodeReconType | null;
+  hasSearched?: boolean;
+  results: CodeReconResultItem[];
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -329,7 +346,8 @@ export type OsintNodeData =
   | CryptoNodeData
   | WebNodeData
   | IpIntelNodeData
-  | PhoneNodeData;
+  | PhoneNodeData
+  | CodeNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -359,7 +377,8 @@ export type DeployableOsintNodeType =
   | 'cryptoNode'
   | 'webNode'
   | 'ipIntelNode'
-  | 'phoneNode';
+  | 'phoneNode'
+  | 'codeNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

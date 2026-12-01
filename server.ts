@@ -90,6 +90,11 @@ import {
   parseAndAnalyzePhoneNumber,
   PhoneIntelError,
 } from './src/utils/phoneIntelParser';
+import {
+  CodeReconError,
+  runGitHubCodeRecon,
+  sanitizeCodeReconQuery,
+} from './src/utils/codeRecon';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2160,6 +2165,46 @@ export async function startServer() {
       const message =
         error instanceof Error ? error.message : 'Invalid phone number.';
       console.error(`[api] POST /api/osint/phone-intel rejected: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Code Repository & Developer Intelligence endpoint (GitHub Search API)
+  app.post('/api/osint/code-recon', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { query?: unknown; type?: unknown };
+    const rawQuery = typeof body.query === 'string' ? body.query : '';
+
+    const sanitized = sanitizeCodeReconQuery(rawQuery, body.type);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error || 'Invalid GitHub search query.',
+        code: 'INVALID_QUERY',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/code-recon received (type=${sanitized.type}, query=${sanitized.query})`,
+    );
+
+    try {
+      const results = await runGitHubCodeRecon({
+        query: sanitized.query,
+        type: sanitized.type,
+        token: process.env.GITHUB_TOKEN,
+        timeoutMs: 10_000,
+      });
+      console.log(
+        `[api] POST /api/osint/code-recon succeeded (type=${sanitized.type}, count=${results.length})`,
+      );
+      res.json(results);
+    } catch (error) {
+      const status = error instanceof CodeReconError ? error.status : 500;
+      const code =
+        error instanceof CodeReconError ? error.code : 'CODE_RECON_FAILED';
+      const message =
+        error instanceof Error ? error.message : 'GitHub search failed.';
+      console.error(`[api] POST /api/osint/code-recon failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });
