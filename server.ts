@@ -100,6 +100,8 @@ import {
   runReverseGeocode,
   validateCoordinates,
 } from './src/utils/geoLocate';
+import { TextExtractError } from './src/utils/textExtract';
+import { extractEntitiesFromText } from './src/utils/textExtractParser';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2247,6 +2249,34 @@ export async function startServer() {
       const message =
         error instanceof Error ? error.message : 'Reverse geocoding failed.';
       console.error(`[api] POST /api/osint/geo-intel failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Text & Entity Extraction endpoint (50KB max, regex + libphonenumber-js)
+  app.post('/api/osint/text-extract', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { text?: unknown };
+
+    try {
+      const entities = extractEntitiesFromText(body.text);
+      const total =
+        entities.emails.length +
+        entities.ips.length +
+        entities.domains.length +
+        entities.urls.length +
+        entities.cryptos.length +
+        entities.phones.length;
+      console.log(
+        `[api] POST /api/osint/text-extract succeeded (total=${total}, emails=${entities.emails.length}, ips=${entities.ips.length}, domains=${entities.domains.length}, urls=${entities.urls.length}, cryptos=${entities.cryptos.length}, phones=${entities.phones.length})`,
+      );
+      res.json(entities);
+    } catch (error) {
+      const status = error instanceof TextExtractError ? error.status : 400;
+      const code =
+        error instanceof TextExtractError ? error.code : 'TEXT_EXTRACT_FAILED';
+      const message =
+        error instanceof Error ? error.message : 'Entity extraction failed.';
+      console.error(`[api] POST /api/osint/text-extract rejected: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

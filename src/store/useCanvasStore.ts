@@ -51,6 +51,7 @@ import type {
   PhoneNodeData,
   CodeNodeData,
   GeoNodeData,
+  TextNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -168,6 +169,14 @@ import {
   runBackendGeoIntel,
   validateCoordinates,
 } from '../utils/geoLocate';
+import {
+  getUtf8ByteLength,
+  MAX_TEXT_EXTRACT_BYTES,
+  resolveEntityForTargetKind,
+  runBackendTextExtract,
+  type TextEntityCategory,
+  type TextPipeTargetKind,
+} from '../utils/textExtract';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -503,6 +512,7 @@ interface CanvasState {
   analyzingCodeFootprintIds: Record<string, boolean>;
   geocodingGeoIds: Record<string, boolean>;
   analyzingGeoTerrainIds: Record<string, boolean>;
+  extractingTextIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -565,6 +575,7 @@ interface CanvasState {
   addPhoneNode: (position?: { x: number; y: number }) => void;
   addCodeNode: (position?: { x: number; y: number }) => void;
   addGeoNode: (position?: { x: number; y: number }) => void;
+  addTextNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -596,6 +607,7 @@ interface CanvasState {
   updatePhoneNodeData: (nodeId: string, patch: Partial<PhoneNodeData>) => void;
   updateCodeNodeData: (nodeId: string, patch: Partial<CodeNodeData>) => void;
   updateGeoNodeData: (nodeId: string, patch: Partial<GeoNodeData>) => void;
+  updateTextNodeData: (nodeId: string, patch: Partial<TextNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -678,6 +690,14 @@ interface CanvasState {
   analyzeGeoTerrainForNode: (
     geoNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runTextExtractForNode: (
+    textNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  selectTextEntityForNode: (
+    textNodeId: string,
+    category: TextEntityCategory,
+    value: string,
+  ) => void;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -735,6 +755,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingCodeFootprintIds: {},
   geocodingGeoIds: {},
   analyzingGeoTerrainIds: {},
+  extractingTextIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1463,11 +1484,109 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       });
     }
 
+    const targetNode = state.nodes.find((n) => n.id === connection.target);
+    let pendingTextPipeTrigger: {
+      targetId: string;
+      kind: TextPipeTargetKind;
+    } | null = null;
+
+    if (
+      sourceNode &&
+      sourceNode.data.kind === 'text' &&
+      targetNode &&
+      (targetNode.data.kind === 'identity' ||
+        targetNode.data.kind === 'domain' ||
+        targetNode.data.kind === 'ipIntel' ||
+        targetNode.data.kind === 'crypto' ||
+        targetNode.data.kind === 'phone')
+    ) {
+      const targetKind: TextPipeTargetKind = targetNode.data.kind;
+      const resolved = resolveEntityForTargetKind({
+        extracted: sourceNode.data.extracted,
+        selectedByCategory: sourceNode.data.selectedByCategory,
+        targetKind,
+      });
+
+      if (resolved) {
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id) return node;
+          if (node.data.kind === 'identity' && resolved.kind === 'identity') {
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                query: resolved.value,
+                queryType: resolved.identityType ?? 'email',
+              } satisfies IdentityNodeData,
+            };
+          }
+          if (node.data.kind === 'domain' && resolved.kind === 'domain') {
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                domainInput: resolved.value,
+              } satisfies DomainNodeData,
+            };
+          }
+          if (node.data.kind === 'ipIntel' && resolved.kind === 'ipIntel') {
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                ipInput: resolved.value,
+              } satisfies IpIntelNodeData,
+            };
+          }
+          if (node.data.kind === 'crypto' && resolved.kind === 'crypto') {
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                address: resolved.value,
+                network: resolved.cryptoNetwork ?? node.data.network,
+              } satisfies CryptoNodeData,
+            };
+          }
+          if (node.data.kind === 'phone' && resolved.kind === 'phone') {
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                phoneInput: resolved.value,
+              } satisfies PhoneNodeData,
+            };
+          }
+          return node;
+        });
+
+        pendingTextPipeTrigger = {
+          targetId: targetNode.id,
+          kind: targetKind,
+        };
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingTextPipeTrigger) {
+      const { targetId, kind } = pendingTextPipeTrigger;
+      if (kind === 'identity') {
+        void get().runIdentitySearchForNode(targetId);
+      } else if (kind === 'domain') {
+        void get().runDomainReconForNode(targetId);
+      } else if (kind === 'ipIntel') {
+        void get().runIpIntelForNode(targetId);
+      } else if (kind === 'crypto') {
+        void get().runCryptoReconForNode(targetId);
+      } else if (kind === 'phone') {
+        void get().runPhoneIntelForNode(targetId);
+      }
+    }
   },
 
   deleteEdge: (edgeId) => {
@@ -1600,6 +1719,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addGeoNode: (position) => {
     get().deployNode('geoNode', position);
+  },
+
+  addTextNode: (position) => {
+    get().deployNode('textNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -2073,6 +2196,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies GeoNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateTextNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'text') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies TextNodeData,
         };
       }),
     }));
@@ -3989,6 +4127,186 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
           [geoNodeId]: false,
         },
       }));
+    }
+  },
+
+  runTextExtractForNode: async (textNodeId) => {
+    const textNode = get().nodes.find((n) => n.id === textNodeId);
+    if (!textNode || textNode.data.kind !== 'text') {
+      return { ok: false, error: 'TextNode not found.' };
+    }
+
+    const rawText = textNode.data.rawText;
+    if (!rawText.trim()) {
+      return { ok: false, error: 'Paste text to extract entities from.' };
+    }
+
+    if (getUtf8ByteLength(rawText) > MAX_TEXT_EXTRACT_BYTES) {
+      return {
+        ok: false,
+        error: 'Input text exceeds the 50KB size limit.',
+      };
+    }
+
+    set((state) => ({
+      alertMessage: null,
+      extractingTextIds: { ...state.extractingTextIds, [textNodeId]: true },
+    }));
+
+    try {
+      const extracted = await runBackendTextExtract({ text: rawText });
+
+      get().updateTextNodeData(textNodeId, {
+        hasExtracted: true,
+        extracted,
+        selectedByCategory: {
+          ...(extracted.emails[0] ? { emails: extracted.emails[0] } : {}),
+          ...(extracted.ips[0] ? { ips: extracted.ips[0] } : {}),
+          ...(extracted.domains[0] ? { domains: extracted.domains[0] } : {}),
+          ...(extracted.urls[0] ? { urls: extracted.urls[0] } : {}),
+          ...(extracted.cryptos[0] ? { cryptos: extracted.cryptos[0] } : {}),
+          ...(extracted.phones[0] ? { phones: extracted.phones[0] } : {}),
+        },
+      });
+
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Entity extraction failed.',
+      };
+    } finally {
+      set((state) => ({
+        extractingTextIds: { ...state.extractingTextIds, [textNodeId]: false },
+      }));
+    }
+  },
+
+  selectTextEntityForNode: (textNodeId, category, value) => {
+    const state = get();
+    const textNode = state.nodes.find((n) => n.id === textNodeId);
+    if (!textNode || textNode.data.kind !== 'text') return;
+
+    const nextSelected = {
+      ...(textNode.data.selectedByCategory ?? {}),
+      [category]: value,
+    };
+
+    const targetKindForCategory: TextPipeTargetKind | null =
+      category === 'emails'
+        ? 'identity'
+        : category === 'domains' || category === 'urls'
+          ? 'domain'
+          : category === 'ips'
+            ? 'ipIntel'
+            : category === 'cryptos'
+              ? 'crypto'
+              : category === 'phones'
+                ? 'phone'
+                : null;
+
+    const outgoingTargetIds = new Set(
+      state.edges
+        .filter((e) => e.source === textNodeId)
+        .map((e) => e.target),
+    );
+
+    const triggeredTargets: Array<{ targetId: string; kind: TextPipeTargetKind }> = [];
+    const resolved =
+      targetKindForCategory && textNode.data.extracted
+        ? resolveEntityForTargetKind({
+            extracted: textNode.data.extracted,
+            selectedByCategory: nextSelected,
+            targetKind: targetKindForCategory,
+          })
+        : null;
+
+    const nextNodes = state.nodes.map((node) => {
+      if (node.id === textNodeId && node.data.kind === 'text') {
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            selectedByCategory: nextSelected,
+          } satisfies TextNodeData,
+        };
+      }
+
+      if (!resolved || !outgoingTargetIds.has(node.id)) return node;
+
+      if (node.data.kind === 'identity' && resolved.kind === 'identity') {
+        triggeredTargets.push({ targetId: node.id, kind: 'identity' });
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            query: resolved.value,
+            queryType: resolved.identityType ?? 'email',
+          } satisfies IdentityNodeData,
+        };
+      }
+      if (node.data.kind === 'domain' && resolved.kind === 'domain') {
+        triggeredTargets.push({ targetId: node.id, kind: 'domain' });
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            domainInput: resolved.value,
+          } satisfies DomainNodeData,
+        };
+      }
+      if (node.data.kind === 'ipIntel' && resolved.kind === 'ipIntel') {
+        triggeredTargets.push({ targetId: node.id, kind: 'ipIntel' });
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ipInput: resolved.value,
+          } satisfies IpIntelNodeData,
+        };
+      }
+      if (node.data.kind === 'crypto' && resolved.kind === 'crypto') {
+        triggeredTargets.push({ targetId: node.id, kind: 'crypto' });
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            address: resolved.value,
+            network: resolved.cryptoNetwork ?? node.data.network,
+          } satisfies CryptoNodeData,
+        };
+      }
+      if (node.data.kind === 'phone' && resolved.kind === 'phone') {
+        triggeredTargets.push({ targetId: node.id, kind: 'phone' });
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            phoneInput: resolved.value,
+          } satisfies PhoneNodeData,
+        };
+      }
+
+      return node;
+    });
+
+    set({ nodes: nextNodes });
+
+    for (const { targetId, kind } of triggeredTargets) {
+      if (kind === 'identity') {
+        void get().runIdentitySearchForNode(targetId);
+      } else if (kind === 'domain') {
+        void get().runDomainReconForNode(targetId);
+      } else if (kind === 'ipIntel') {
+        void get().runIpIntelForNode(targetId);
+      } else if (kind === 'crypto') {
+        void get().runCryptoReconForNode(targetId);
+      } else if (kind === 'phone') {
+        void get().runPhoneIntelForNode(targetId);
+      }
     }
   },
 

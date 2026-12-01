@@ -557,6 +557,46 @@ check(
   `HTTP ${geoValid[0]}, country=${geoValid[1]?.address?.country ?? geoValid[1]?.code}`,
 );
 
+// 3d-text. Text & Entity Extraction Endpoint (/api/osint/text-extract)
+const textTooLarge = await fetch(`${BASE}/api/osint/text-extract`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ text: 'A'.repeat(55 * 1024) }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/text-extract rejects payload > 50KB (413)',
+  textTooLarge[0] === 413 && textTooLarge[1]?.code === 'TEXT_TOO_LARGE',
+  `HTTP ${textTooLarge[0]}, code=${textTooLarge[1]?.code}`,
+);
+
+const textExtracted = await fetch(`${BASE}/api/osint/text-extract`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    text: 'Lead: ops@trace-intel.org | https://portal.example.com/case | 8.8.8.8 | 2001:4860:4860::8888 | 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa | 0xde0B295669a9FD93d5F28D9Ec85E40f4cb697BAe | +1 415 555 2671',
+  }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/text-extract extracts all 6 entity types cleanly',
+  textExtracted[0] === 200 &&
+    textExtracted[1]?.emails?.includes('ops@trace-intel.org') &&
+    textExtracted[1]?.ips?.includes('8.8.8.8') &&
+    textExtracted[1]?.ips?.includes('2001:4860:4860::8888') &&
+    textExtracted[1]?.domains?.includes('portal.example.com') &&
+    textExtracted[1]?.urls?.includes('https://portal.example.com/case') &&
+    textExtracted[1]?.cryptos?.includes('1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa') &&
+    textExtracted[1]?.cryptos?.includes('0xde0B295669a9FD93d5F28D9Ec85E40f4cb697BAe') &&
+    textExtracted[1]?.phones?.includes('+14155552671'),
+  `HTTP ${textExtracted[0]}, counts=${JSON.stringify({
+    e: textExtracted[1]?.emails?.length,
+    ip: textExtracted[1]?.ips?.length,
+    d: textExtracted[1]?.domains?.length,
+    u: textExtracted[1]?.urls?.length,
+    c: textExtracted[1]?.cryptos?.length,
+    p: textExtracted[1]?.phones?.length,
+  })}`,
+);
+
 // 3e. Local Filesystem Project Persistence (/api/projects/save, /api/projects, /api/projects/:id, DELETE)
 const smokeProjId = `smoke-proj-${Date.now()}`;
 const saveProj = await fetch(`${BASE}/api/projects/save`, {

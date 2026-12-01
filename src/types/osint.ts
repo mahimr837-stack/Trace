@@ -23,6 +23,10 @@ import type {
   CodeReconType,
 } from '../utils/codeRecon';
 import type { GeoLocateResult } from '../utils/geoLocate';
+import type {
+  ExtractedEntities,
+  TextEntitySelectionMap,
+} from '../utils/textExtract';
 
 export interface OsintProject {
   id: string;
@@ -330,6 +334,15 @@ export interface GeoNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface TextNodeData {
+  kind: 'text';
+  title: string;
+  rawText: string;
+  hasExtracted?: boolean;
+  extracted: ExtractedEntities | null;
+  selectedByCategory?: TextEntitySelectionMap;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -359,7 +372,8 @@ export type OsintNodeData =
   | IpIntelNodeData
   | PhoneNodeData
   | CodeNodeData
-  | GeoNodeData;
+  | GeoNodeData
+  | TextNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -391,7 +405,8 @@ export type DeployableOsintNodeType =
   | 'ipIntelNode'
   | 'phoneNode'
   | 'codeNode'
-  | 'geoNode';
+  | 'geoNode'
+  | 'textNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

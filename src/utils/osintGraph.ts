@@ -33,6 +33,7 @@ import type {
   PhoneNodeData,
   CodeNodeData,
   GeoNodeData,
+  TextNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -71,6 +72,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'phoneNode',
   'codeNode',
   'geoNode',
+  'textNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -629,6 +631,23 @@ export function createOsintNode(params: {
         } satisfies GeoNodeData,
       };
     }
+    case 'textNode': {
+      const count = existingNodes.filter((n) => n.type === 'textNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `text-${index}`,
+        type: 'textNode',
+        position: explicitPosition ?? { x: 180, y: 420 + offset },
+        data: {
+          kind: 'text',
+          title: `Text Extractor ${index}`,
+          rawText: '',
+          hasExtracted: false,
+          extracted: null,
+          selectedByCategory: {},
+        } satisfies TextNodeData,
+      };
+    }
   }
 }
 
@@ -679,6 +698,7 @@ export const HANDLE_IDS = {
   CODE_OUT: 'code-out',
   GEO_IN: 'geo-in',
   GEO_OUT: 'geo-out',
+  TEXT_OUT: 'text-out',
 } as const;
 
 /**
@@ -920,6 +940,7 @@ export function isValidOsintConnection(
   const targetIsCode = targetNode.type === 'codeNode';
   const sourceIsGeo = sourceNode.type === 'geoNode';
   const targetIsGeo = targetNode.type === 'geoNode';
+  const sourceIsText = sourceNode.type === 'textNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -1704,6 +1725,32 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromGeoOut && toTargetPort;
+  }
+
+  // TextNode (TEXT_OUT) -> IdentityNode / DomainNode / IpIntelNode / CryptoNode / PhoneNode
+  if (
+    sourceIsText &&
+    (targetIsIdentity ||
+      targetIsDomain ||
+      targetIsIpIntel ||
+      targetIsCrypto ||
+      targetIsPhone)
+  ) {
+    const fromTextOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.TEXT_OUT;
+    const expectedTarget = targetIsIdentity
+      ? HANDLE_IDS.IDENTITY_IN
+      : targetIsDomain
+        ? HANDLE_IDS.DOMAIN_IN
+        : targetIsIpIntel
+          ? HANDLE_IDS.IP_INTEL_IN
+          : targetIsCrypto
+            ? HANDLE_IDS.CRYPTO_IN
+            : HANDLE_IDS.PHONE_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromTextOut && toTargetPort;
   }
 
   return false;
