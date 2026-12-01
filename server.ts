@@ -70,6 +70,12 @@ import {
   USERNAME_BREACH_UNSUPPORTED_MESSAGE,
   type BreachQueryType,
 } from './src/utils/breachIntel';
+import {
+  CryptoReconError,
+  runCryptoRecon,
+  validateCryptoAddress,
+  type CryptoNetwork,
+} from './src/utils/cryptoRecon';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -1976,6 +1982,58 @@ export async function startServer() {
       const message =
         error instanceof Error ? error.message : 'Breach check failed.';
       console.error(`[api] POST /api/osint/breach-check failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Blockchain & Cryptocurrency Intelligence endpoint (Bitcoin mempool.space + Ethereum public JSON-RPC)
+  app.post('/api/osint/crypto-recon', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { address?: unknown; network?: unknown };
+    const rawAddress =
+      typeof body.address === 'string' ? body.address.trim() : '';
+    const rawNetwork =
+      typeof body.network === 'string'
+        ? body.network.trim().toLowerCase()
+        : '';
+
+    if (rawNetwork !== 'bitcoin' && rawNetwork !== 'ethereum') {
+      res.status(400).json({
+        error: "Invalid network. Expected 'bitcoin' or 'ethereum'.",
+        code: 'INVALID_NETWORK',
+      });
+      return;
+    }
+
+    const network: CryptoNetwork = rawNetwork;
+    const validation = validateCryptoAddress(rawAddress, network);
+    if (!validation.valid) {
+      res.status(400).json({
+        error: validation.error || 'Invalid wallet address.',
+        code: 'INVALID_ADDRESS',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/crypto-recon received (network=${network}, address=${validation.normalized})`,
+    );
+
+    try {
+      const recon = await runCryptoRecon({
+        address: validation.normalized,
+        network,
+      });
+      console.log(
+        `[api] POST /api/osint/crypto-recon succeeded (network=${network}, balance=${recon.balance} ${recon.unit}, txCount=${recon.txCount}, recentTxs=${recon.recentTxs.length})`,
+      );
+      res.json(recon);
+    } catch (error) {
+      const status = error instanceof CryptoReconError ? error.status : 500;
+      const code =
+        error instanceof CryptoReconError ? error.code : 'CRYPTO_RECON_FAILED';
+      const message =
+        error instanceof Error ? error.message : 'Crypto reconnaissance failed.';
+      console.error(`[api] POST /api/osint/crypto-recon failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

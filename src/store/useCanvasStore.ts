@@ -45,6 +45,7 @@ import type {
   IdentityNodeData,
   DomainNodeData,
   BreachNodeData,
+  CryptoNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -133,6 +134,11 @@ import {
   sanitizeBreachQuery,
   USERNAME_BREACH_UNSUPPORTED_MESSAGE,
 } from '../utils/breachIntel';
+import {
+  buildCryptoWalletAnalysisPrompt,
+  runBackendCryptoRecon,
+  validateCryptoAddress,
+} from '../utils/cryptoRecon';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -456,6 +462,8 @@ interface CanvasState {
   analyzingDomainInfraIds: Record<string, boolean>;
   checkingBreachIds: Record<string, boolean>;
   analyzingBreachExposureIds: Record<string, boolean>;
+  tracingCryptoIds: Record<string, boolean>;
+  analyzingCryptoWalletIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -512,6 +520,7 @@ interface CanvasState {
   addIdentityNode: (position?: { x: number; y: number }) => void;
   addDomainNode: (position?: { x: number; y: number }) => void;
   addBreachNode: (position?: { x: number; y: number }) => void;
+  addCryptoNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -537,6 +546,7 @@ interface CanvasState {
   updateIdentityNodeData: (nodeId: string, patch: Partial<IdentityNodeData>) => void;
   updateDomainNodeData: (nodeId: string, patch: Partial<DomainNodeData>) => void;
   updateBreachNodeData: (nodeId: string, patch: Partial<BreachNodeData>) => void;
+  updateCryptoNodeData: (nodeId: string, patch: Partial<CryptoNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -583,6 +593,12 @@ interface CanvasState {
   analyzeBreachExposureForNode: (
     breachNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runCryptoReconForNode: (
+    cryptoNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeCryptoWalletForNode: (
+    cryptoNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -628,6 +644,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingDomainInfraIds: {},
   checkingBreachIds: {},
   analyzingBreachExposureIds: {},
+  tracingCryptoIds: {},
+  analyzingCryptoWalletIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1471,6 +1489,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().deployNode('breachNode', position);
   },
 
+  addCryptoNode: (position) => {
+    get().deployNode('cryptoNode', position);
+  },
+
   updateImageNodeTitle: (nodeId, title) => {
     set((state) => ({
       nodes: state.nodes.map((node) => {
@@ -1852,6 +1874,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies BreachNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateCryptoNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'crypto') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies CryptoNodeData,
         };
       }),
     }));
@@ -3050,6 +3087,126 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingBreachExposureIds: {
           ...state.analyzingBreachExposureIds,
           [breachNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runCryptoReconForNode: async (cryptoNodeId) => {
+    const cryptoNode = get().nodes.find((n) => n.id === cryptoNodeId);
+    if (!cryptoNode || cryptoNode.data.kind !== 'crypto') {
+      return { ok: false, error: 'CryptoNode not found.' };
+    }
+
+    const { address, network } = cryptoNode.data;
+    const validation = validateCryptoAddress(address, network);
+    if (!validation.valid) {
+      return {
+        ok: false,
+        error: validation.error || 'Enter a valid wallet address.',
+      };
+    }
+
+    set((state) => ({
+      alertMessage: null,
+      tracingCryptoIds: { ...state.tracingCryptoIds, [cryptoNodeId]: true },
+    }));
+
+    try {
+      const recon = await runBackendCryptoRecon({
+        address: validation.normalized,
+        network,
+      });
+
+      get().updateCryptoNodeData(cryptoNodeId, {
+        address: recon.address,
+        lastResult: recon,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Crypto wallet trace failed.',
+      };
+    } finally {
+      set((state) => ({
+        tracingCryptoIds: { ...state.tracingCryptoIds, [cryptoNodeId]: false },
+      }));
+    }
+  },
+
+  analyzeCryptoWalletForNode: async (cryptoNodeId) => {
+    const cryptoNode = get().nodes.find((n) => n.id === cryptoNodeId);
+    if (!cryptoNode || cryptoNode.data.kind !== 'crypto') {
+      return { ok: false, error: 'CryptoNode not found.' };
+    }
+
+    if (!cryptoNode.data.lastResult) {
+      return {
+        ok: false,
+        error: 'Trace a wallet first before analyzing on-chain activity.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || getProviderMeta(activeProvider).defaultModel;
+
+    set((state) => ({
+      alertMessage: null,
+      analyzingCryptoWalletIds: {
+        ...state.analyzingCryptoWalletIds,
+        [cryptoNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildCryptoWalletAnalysisPrompt(
+        cryptoNode.data.lastResult,
+      );
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a blockchain forensics and cryptocurrency intelligence analyst. Profile wallet behavior, classification, and transaction anomalies objectively using only the supplied on-chain metrics.',
+        promptText,
+        images: [],
+      });
+
+      get().updateCryptoNodeData(cryptoNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze wallet activity.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((state) => ({
+        analyzingCryptoWalletIds: {
+          ...state.analyzingCryptoWalletIds,
+          [cryptoNodeId]: false,
         },
       }));
     }

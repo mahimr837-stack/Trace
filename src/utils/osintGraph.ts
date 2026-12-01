@@ -27,6 +27,7 @@ import type {
   IdentityNodeData,
   DomainNodeData,
   BreachNodeData,
+  CryptoNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -59,6 +60,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'identityNode',
   'domainNode',
   'breachNode',
+  'cryptoNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -508,6 +510,24 @@ export function createOsintNode(params: {
         } satisfies BreachNodeData,
       };
     }
+    case 'cryptoNode': {
+      const count = existingNodes.filter((n) => n.type === 'cryptoNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `crypto-${index}`,
+        type: 'cryptoNode',
+        position: explicitPosition ?? { x: 540, y: 480 + offset },
+        data: {
+          kind: 'crypto',
+          title: `Crypto Recon ${index}`,
+          address: '',
+          network: 'bitcoin',
+          lastResult: null,
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies CryptoNodeData,
+      };
+    }
   }
 }
 
@@ -546,6 +566,8 @@ export const HANDLE_IDS = {
   DOMAIN_OUT: 'domain-out',
   BREACH_IN: 'breach-in',
   BREACH_OUT: 'breach-out',
+  CRYPTO_IN: 'crypto-in',
+  CRYPTO_OUT: 'crypto-out',
 } as const;
 
 /**
@@ -775,6 +797,8 @@ export function isValidOsintConnection(
   const targetIsDomain = targetNode.type === 'domainNode';
   const sourceIsBreach = sourceNode.type === 'breachNode';
   const targetIsBreach = targetNode.type === 'breachNode';
+  const sourceIsCrypto = sourceNode.type === 'cryptoNode';
+  const targetIsCrypto = targetNode.type === 'cryptoNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -1213,6 +1237,63 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromBreachOut && toTargetPort;
+  }
+
+  // OcrNode / ChatNode / IdentityNode / BreachNode / DomainNode -> CryptoNode
+  if (
+    (sourceIsOcr ||
+      sourceIsChat ||
+      sourceIsIdentity ||
+      sourceIsBreach ||
+      sourceIsDomain) &&
+    targetIsCrypto
+  ) {
+    const expectedOut = sourceIsOcr
+      ? HANDLE_IDS.OCR_OUT
+      : sourceIsIdentity
+        ? HANDLE_IDS.IDENTITY_OUT
+        : sourceIsBreach
+          ? HANDLE_IDS.BREACH_OUT
+          : sourceIsDomain
+            ? HANDLE_IDS.DOMAIN_OUT
+            : HANDLE_IDS.CHAT_RESULT_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toCryptoIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.CRYPTO_IN;
+    return fromSourceOut && toCryptoIn;
+  }
+
+  // CryptoNode -> ChatNode / ResultNode / IdentityNode / BreachNode / CryptoNode
+  if (
+    sourceIsCrypto &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsIdentity ||
+      targetIsBreach ||
+      targetIsCrypto)
+  ) {
+    const fromCryptoOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.CRYPTO_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromCryptoOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsIdentity
+        ? HANDLE_IDS.IDENTITY_IN
+        : targetIsBreach
+          ? HANDLE_IDS.BREACH_IN
+          : HANDLE_IDS.CRYPTO_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromCryptoOut && toTargetPort;
   }
 
   return false;

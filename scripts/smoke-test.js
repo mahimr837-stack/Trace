@@ -333,6 +333,57 @@ check(
   `HTTP ${breachNone[0]}, breaches=${Array.isArray(breachNone[1]) ? breachNone[1].length : 'n/a'}`,
 );
 
+// 3d-vii. Blockchain & Cryptocurrency Intelligence (/api/osint/crypto-recon)
+const cryptoBad = await fetch(`${BASE}/api/osint/crypto-recon`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ address: 'not-a-wallet', network: 'bitcoin' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/crypto-recon rejects invalid address',
+  cryptoBad[0] === 400 && cryptoBad[1]?.code === 'INVALID_ADDRESS',
+  `HTTP ${cryptoBad[0]}, code=${cryptoBad[1]?.code}`,
+);
+
+const cryptoBtc = await fetch(`${BASE}/api/osint/crypto-recon`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    address: '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa',
+    network: 'bitcoin',
+  }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/crypto-recon traces Bitcoin address via mempool.space',
+  cryptoBtc[0] === 200 &&
+    cryptoBtc[1]?.network === 'bitcoin' &&
+    cryptoBtc[1]?.unit === 'BTC' &&
+    typeof cryptoBtc[1]?.balance === 'string' &&
+    cryptoBtc[1]?.txCount > 0 &&
+    Array.isArray(cryptoBtc[1]?.recentTxs) &&
+    cryptoBtc[1].recentTxs.length > 0,
+  `HTTP ${cryptoBtc[0]}, balance=${cryptoBtc[1]?.balance} BTC, txs=${cryptoBtc[1]?.txCount}, recent=${cryptoBtc[1]?.recentTxs?.length ?? 0}`,
+);
+
+const cryptoEth = await fetch(`${BASE}/api/osint/crypto-recon`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    address: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
+    network: 'ethereum',
+  }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/crypto-recon traces Ethereum address via public JSON-RPC',
+  cryptoEth[0] === 200 &&
+    cryptoEth[1]?.network === 'ethereum' &&
+    cryptoEth[1]?.unit === 'ETH' &&
+    typeof cryptoEth[1]?.balance === 'string' &&
+    typeof cryptoEth[1]?.txCount === 'number' &&
+    cryptoEth[1].txCount > 0,
+  `HTTP ${cryptoEth[0]}, balance=${cryptoEth[1]?.balance} ETH, nonce=${cryptoEth[1]?.txCount}, recent=${cryptoEth[1]?.recentTxs?.length ?? 0}`,
+);
+
 // 3e. Local Filesystem Project Persistence (/api/projects/save, /api/projects, /api/projects/:id, DELETE)
 const smokeProjId = `smoke-proj-${Date.now()}`;
 const saveProj = await fetch(`${BASE}/api/projects/save`, {
