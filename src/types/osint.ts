@@ -12,6 +12,7 @@ import type {
   IdentityQueryType,
   IdentitySearchResultItem,
 } from '../utils/identitySearch';
+import type { DomainDnsRecords } from '../utils/domainRecon';
 
 export interface OsintProject {
   id: string;
@@ -234,6 +235,18 @@ export interface IdentityNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface DomainNodeData {
+  kind: 'domain';
+  title: string;
+  domainInput: string;
+  lastCheckedDomain?: string | null;
+  dns: DomainDnsRecords | null;
+  subdomains: string[];
+  warnings?: string[];
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -255,7 +268,8 @@ export type OsintNodeData =
   | SuspectNodeData
   | ShodanNodeData
   | ArchiveNodeData
-  | IdentityNodeData;
+  | IdentityNodeData
+  | DomainNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -279,7 +293,8 @@ export type DeployableOsintNodeType =
   | 'suspectNode'
   | 'shodanNode'
   | 'archiveNode'
-  | 'identityNode';
+  | 'identityNode'
+  | 'domainNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

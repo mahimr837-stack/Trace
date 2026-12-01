@@ -43,6 +43,7 @@ import type {
   ShodanNodeData,
   ArchiveNodeData,
   IdentityNodeData,
+  DomainNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -120,6 +121,11 @@ import {
   runBackendIdentitySearch,
   sanitizeIdentityQuery,
 } from '../utils/identitySearch';
+import {
+  buildDomainInfrastructurePrompt,
+  runBackendDomainRecon,
+  sanitizeDomainInput,
+} from '../utils/domainRecon';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -439,6 +445,8 @@ interface CanvasState {
   synthesizingReverseSearchIds: Record<string, boolean>;
   enumeratingIdentityIds: Record<string, boolean>;
   analyzingIdentityFootprintIds: Record<string, boolean>;
+  runningDomainReconIds: Record<string, boolean>;
+  analyzingDomainInfraIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -493,6 +501,7 @@ interface CanvasState {
   addDopplerNode: (position?: { x: number; y: number }) => void;
   addSuspectNode: (position?: { x: number; y: number }) => void;
   addIdentityNode: (position?: { x: number; y: number }) => void;
+  addDomainNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -516,6 +525,7 @@ interface CanvasState {
   updateShodanNodeData: (nodeId: string, patch: Partial<ShodanNodeData>) => void;
   updateArchiveNodeData: (nodeId: string, patch: Partial<ArchiveNodeData>) => void;
   updateIdentityNodeData: (nodeId: string, patch: Partial<IdentityNodeData>) => void;
+  updateDomainNodeData: (nodeId: string, patch: Partial<DomainNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -549,6 +559,12 @@ interface CanvasState {
   ) => Promise<{ ok: boolean; error?: string }>;
   analyzeIdentityFootprintForNode: (
     identityNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  runDomainReconForNode: (
+    domainNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeDomainInfrastructureForNode: (
+    domainNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
@@ -591,6 +607,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   synthesizingReverseSearchIds: {},
   enumeratingIdentityIds: {},
   analyzingIdentityFootprintIds: {},
+  runningDomainReconIds: {},
+  analyzingDomainInfraIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1426,6 +1444,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().deployNode('identityNode', position);
   },
 
+  addDomainNode: (position) => {
+    get().deployNode('domainNode', position);
+  },
+
   updateImageNodeTitle: (nodeId, title) => {
     set((state) => ({
       nodes: state.nodes.map((node) => {
@@ -1777,6 +1799,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies IdentityNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateDomainNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'domain') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies DomainNodeData,
         };
       }),
     }));
@@ -2724,6 +2761,141 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingIdentityFootprintIds: {
           ...state.analyzingIdentityFootprintIds,
           [identityNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runDomainReconForNode: async (domainNodeId) => {
+    const initialState = get();
+    const domainNode = initialState.nodes.find((n) => n.id === domainNodeId);
+    if (!domainNode || domainNode.data.kind !== 'domain') {
+      return { ok: false, error: 'DomainNode not found.' };
+    }
+
+    const sanitized = sanitizeDomainInput(domainNode.data.domainInput);
+    if (!sanitized.valid) {
+      const msg = sanitized.error || 'Enter a valid domain name.';
+      return { ok: false, error: msg };
+    }
+
+    set((state) => ({
+      alertMessage: null,
+      runningDomainReconIds: {
+        ...state.runningDomainReconIds,
+        [domainNodeId]: true,
+      },
+    }));
+
+    try {
+      const recon = await runBackendDomainRecon({
+        domain: sanitized.normalized,
+      });
+
+      get().updateDomainNodeData(domainNodeId, {
+        domainInput: recon.domain,
+        lastCheckedDomain: recon.domain,
+        dns: recon.dns,
+        subdomains: recon.subdomains,
+        warnings: recon.warnings,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Domain reconnaissance failed.';
+      return { ok: false, error: message };
+    } finally {
+      set((state) => ({
+        runningDomainReconIds: {
+          ...state.runningDomainReconIds,
+          [domainNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeDomainInfrastructureForNode: async (domainNodeId) => {
+    const initialState = get();
+    const domainNode = initialState.nodes.find((n) => n.id === domainNodeId);
+    if (!domainNode || domainNode.data.kind !== 'domain') {
+      return { ok: false, error: 'DomainNode not found.' };
+    }
+
+    if (!domainNode.data.dns && domainNode.data.subdomains.length === 0) {
+      return {
+        ok: false,
+        error: 'Run domain recon first before analyzing infrastructure.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((state) => ({
+      alertMessage: null,
+      analyzingDomainInfraIds: {
+        ...state.analyzingDomainInfraIds,
+        [domainNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildDomainInfrastructurePrompt({
+        domain:
+          domainNode.data.lastCheckedDomain || domainNode.data.domainInput,
+        dns: domainNode.data.dns ?? {
+          A: [],
+          AAAA: [],
+          MX: [],
+          TXT: [],
+          NS: [],
+        },
+        subdomains: domainNode.data.subdomains,
+      });
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are an OSINT network and infrastructure reconnaissance analyst. Analyze DNS records and Certificate Transparency subdomains objectively to identify hosting, email, CDN, third-party services, and mail/DNS security posture.',
+        promptText,
+        images: [],
+      });
+
+      get().updateDomainNodeData(domainNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze domain infrastructure.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((state) => ({
+        analyzingDomainInfraIds: {
+          ...state.analyzingDomainInfraIds,
+          [domainNodeId]: false,
         },
       }));
     }

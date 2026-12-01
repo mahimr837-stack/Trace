@@ -59,6 +59,10 @@ import {
   sanitizeIdentityQuery,
   type IdentityQueryType,
 } from './src/utils/identitySearch';
+import {
+  runDomainRecon,
+  sanitizeDomainInput,
+} from './src/utils/domainRecon';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -1879,6 +1883,52 @@ export async function startServer() {
           ? error.message
           : 'Identity enumeration failed.';
       console.error(`[api] POST /api/osint/identity-search failed: ${message}`);
+      res.status(500).json({ error: message });
+    }
+  });
+
+  // Server-side Network & Infrastructure Reconnaissance (DNS + Certificate Transparency) endpoint
+  app.post('/api/osint/domain-recon', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { domain?: unknown };
+    const rawDomain = typeof body.domain === 'string' ? body.domain.trim() : '';
+
+    const sanitized = sanitizeDomainInput(rawDomain);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error || 'Invalid domain name.',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/domain-recon received (domain=${sanitized.normalized})`,
+    );
+
+    try {
+      const recon = await runDomainRecon({
+        domain: sanitized.normalized,
+        dnsResolver: dns.promises,
+        dnsTimeoutMs: 6_000,
+        crtTimeoutMs: 10_000,
+      });
+
+      const dnsCount =
+        recon.dns.A.length +
+        recon.dns.AAAA.length +
+        recon.dns.MX.length +
+        recon.dns.TXT.length +
+        recon.dns.NS.length;
+
+      console.log(
+        `[api] POST /api/osint/domain-recon succeeded (domain=${recon.domain}, dnsRecords=${dnsCount}, subdomains=${recon.subdomains.length})`,
+      );
+      res.json(recon);
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Domain reconnaissance failed.';
+      console.error(`[api] POST /api/osint/domain-recon failed: ${message}`);
       res.status(500).json({ error: message });
     }
   });

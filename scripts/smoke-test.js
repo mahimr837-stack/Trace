@@ -253,6 +253,34 @@ check(
   `HTTP ${identityLive[0]}, platforms=${Array.isArray(identityLive[1]) ? identityLive[1].length : 0}`,
 );
 
+// 3d-v. Network & Infrastructure Domain Recon (/api/osint/domain-recon)
+const domainBad = await fetch(`${BASE}/api/osint/domain-recon`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ domain: 'not a domain!' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/domain-recon rejects invalid domain',
+  domainBad[0] === 400 && typeof domainBad[1]?.error === 'string',
+  `HTTP ${domainBad[0]}`,
+);
+
+const domainLive = await fetch(`${BASE}/api/osint/domain-recon`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ domain: 'example.com' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/domain-recon resolves DNS & subdomains for example.com',
+  domainLive[0] === 200 &&
+    domainLive[1]?.domain === 'example.com' &&
+    Array.isArray(domainLive[1]?.dns?.A) &&
+    Array.isArray(domainLive[1]?.dns?.NS) &&
+    Array.isArray(domainLive[1]?.subdomains) &&
+    (domainLive[1].dns.A.length > 0 || domainLive[1].dns.NS.length > 0),
+  `HTTP ${domainLive[0]}, A=${domainLive[1]?.dns?.A?.length ?? 0}, NS=${domainLive[1]?.dns?.NS?.length ?? 0}, subdomains=${domainLive[1]?.subdomains?.length ?? 0}`,
+);
+
 // 3e. Local Filesystem Project Persistence (/api/projects/save, /api/projects, /api/projects/:id, DELETE)
 const smokeProjId = `smoke-proj-${Date.now()}`;
 const saveProj = await fetch(`${BASE}/api/projects/save`, {

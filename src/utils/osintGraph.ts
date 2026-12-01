@@ -25,6 +25,7 @@ import type {
   ShodanNodeData,
   ArchiveNodeData,
   IdentityNodeData,
+  DomainNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -55,6 +56,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'shodanNode',
   'archiveNode',
   'identityNode',
+  'domainNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -464,6 +466,26 @@ export function createOsintNode(params: {
         } satisfies IdentityNodeData,
       };
     }
+    case 'domainNode': {
+      const count = existingNodes.filter((n) => n.type === 'domainNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `domain-${index}`,
+        type: 'domainNode',
+        position: explicitPosition ?? { x: 460, y: 440 + offset },
+        data: {
+          kind: 'domain',
+          title: `Domain Recon ${index}`,
+          domainInput: '',
+          lastCheckedDomain: null,
+          dns: null,
+          subdomains: [],
+          warnings: [],
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies DomainNodeData,
+      };
+    }
   }
 }
 
@@ -498,6 +520,8 @@ export const HANDLE_IDS = {
   ARCHIVE_IN: 'archive-in',
   IDENTITY_IN: 'identity-in',
   IDENTITY_OUT: 'identity-out',
+  DOMAIN_IN: 'domain-in',
+  DOMAIN_OUT: 'domain-out',
 } as const;
 
 /**
@@ -723,6 +747,8 @@ export function isValidOsintConnection(
   const targetIsArchive = targetNode.type === 'archiveNode';
   const sourceIsIdentity = sourceNode.type === 'identityNode';
   const targetIsIdentity = targetNode.type === 'identityNode';
+  const sourceIsDomain = sourceNode.type === 'domainNode';
+  const targetIsDomain = targetNode.type === 'domainNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -1064,6 +1090,63 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromIdentityOut && toTargetPort;
+  }
+
+  // ImageNode / CropNode / OcrNode / ChatNode / IdentityNode -> DomainNode
+  if (
+    (sourceIsImage ||
+      sourceIsCrop ||
+      sourceIsOcr ||
+      sourceIsChat ||
+      sourceIsIdentity) &&
+    targetIsDomain
+  ) {
+    const expectedOut = sourceIsImage
+      ? HANDLE_IDS.IMAGE_RIGHT_OUT
+      : sourceIsCrop
+        ? HANDLE_IDS.CROP_OUT
+        : sourceIsOcr
+          ? HANDLE_IDS.OCR_OUT
+          : sourceIsIdentity
+            ? HANDLE_IDS.IDENTITY_OUT
+            : HANDLE_IDS.CHAT_RESULT_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toDomainIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.DOMAIN_IN;
+    return fromSourceOut && toDomainIn;
+  }
+
+  // DomainNode -> ChatNode / ResultNode / ArchiveNode / ShodanNode / IdentityNode
+  if (
+    sourceIsDomain &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsArchive ||
+      targetIsShodan ||
+      targetIsIdentity)
+  ) {
+    const fromDomainOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.DOMAIN_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromDomainOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsArchive
+        ? HANDLE_IDS.ARCHIVE_IN
+        : targetIsShodan
+          ? HANDLE_IDS.SHODAN_IN
+          : HANDLE_IDS.IDENTITY_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromDomainOut && toTargetPort;
   }
 
   return false;
