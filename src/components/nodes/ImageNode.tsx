@@ -20,6 +20,7 @@ import {
   Link2,
   Loader2,
   MapPin,
+  Search,
   Sparkles,
   Upload,
 } from 'lucide-react';
@@ -28,6 +29,12 @@ import { useCanvasStore } from '../../store/useCanvasStore';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { buildSourceImageSignature } from '../../utils/canvasPersistence';
 import { fetchImageOsintMetadata } from '../../utils/imageMeta';
+import {
+  REVERSE_IMAGE_ENGINES,
+  runBackendReverseImageSearch,
+  type ReverseImageEngineId,
+  type ReverseImageSearchResult,
+} from '../../utils/reverseSearch';
 import {
   clientPointToContainerPoint,
   mapDisplaySelectionToSourceRect,
@@ -49,8 +56,14 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
   const analyzeImageOsintForNode = useCanvasStore(
     (state) => state.analyzeImageOsintForNode,
   );
+  const synthesizeReverseSearchForNode = useCanvasStore(
+    (state) => state.synthesizeReverseSearchForNode,
+  );
   const isAnalyzingAi = useCanvasStore((state) =>
     Boolean(state.analyzingImageOsintIds[id]),
+  );
+  const isSynthesizingReverse = useCanvasStore((state) =>
+    Boolean(state.synthesizingReverseSearchIds[id]),
   );
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -72,6 +85,17 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
   const [showRawTags, setShowRawTags] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
+  const [selectedEngines, setSelectedEngines] = useState<ReverseImageEngineId[]>([
+    'google-lens',
+    'yandex',
+    'bing',
+    'tineye',
+  ]);
+  const [isRunningReverseSearch, setIsRunningReverseSearch] = useState(false);
+  const [reverseSearchError, setReverseSearchError] = useState<string | null>(
+    null,
+  );
+
   const hasValidImage = Boolean(data.imageUrl) && !imageError;
   const metaSignature = useMemo(
     () => buildSourceImageSignature(id, data.imageUrl),
@@ -85,6 +109,7 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
     setDragStart(null);
     setSelectionRect(null);
     setMetaError(null);
+    setReverseSearchError(null);
     setAiError(null);
   }, [data.imageUrl]);
 
@@ -220,6 +245,51 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
   const handleRunAiAnalysis = async () => {
     setAiError(null);
     const result = await analyzeImageOsintForNode(id);
+    if (!result.ok && result.error) {
+      setAiError(result.error);
+    }
+  };
+
+  const toggleReverseEngine = (engineId: ReverseImageEngineId) => {
+    setSelectedEngines((prev) =>
+      prev.includes(engineId)
+        ? prev.filter((item) => item !== engineId)
+        : [...prev, engineId],
+    );
+  };
+
+  const handleRunReverseSearch = async () => {
+    if (!data.imageUrl) return;
+    if (selectedEngines.length === 0) {
+      setReverseSearchError('Select at least one reverse search engine.');
+      return;
+    }
+    setIsRunningReverseSearch(true);
+    setReverseSearchError(null);
+    try {
+      const isDataUrl = data.imageUrl.startsWith('data:');
+      const response = await runBackendReverseImageSearch({
+        imageUrl: isDataUrl ? '' : data.imageUrl,
+        base64: isDataUrl ? data.imageUrl : undefined,
+        engines: selectedEngines,
+      });
+      updateImageNodeData(id, {
+        reverseSearchResults: response.results,
+      });
+    } catch (error) {
+      setReverseSearchError(
+        error instanceof Error
+          ? error.message
+          : 'Failed to run reverse image search.',
+      );
+    } finally {
+      setIsRunningReverseSearch(false);
+    }
+  };
+
+  const handleAnalyzeReverseSearch = async () => {
+    setAiError(null);
+    const result = await synthesizeReverseSearchForNode(id);
     if (!result.ok && result.error) {
       setAiError(result.error);
     }
@@ -456,6 +526,25 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
     () => (metadata ? Object.entries(metadata.rawTags) : []),
     [metadata],
   );
+  const reverseResults = data.reverseSearchResults ?? [];
+  const groupedReverseResults = useMemo(() => {
+    const groups = new Map<
+      ReverseImageEngineId,
+      { engineName: string; items: ReverseImageSearchResult[] }
+    >();
+    for (const item of reverseResults) {
+      const existing = groups.get(item.engine);
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        groups.set(item.engine, {
+          engineName: item.engineName,
+          items: [item],
+        });
+      }
+    }
+    return Array.from(groups.entries());
+  }, [reverseResults]);
 
   return (
     <div
@@ -822,13 +911,151 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
           </div>
         )}
 
+        {/* Reverse Image Search Panel */}
+        {data.imageUrl && (
+          <div
+            data-testid={`image-reverse-search-panel-${id}`}
+            className="nodrag nopan space-y-2 rounded-lg border border-gray-800 bg-gray-950/90 p-2.5 text-[11px]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-medium tracking-wide text-gray-400 uppercase">
+                Reverse Search
+              </span>
+              {reverseResults.length > 0 && (
+                <span className="font-mono text-[10px] text-gray-500">
+                  {reverseResults.length} result
+                  {reverseResults.length === 1 ? '' : 's'}
+                </span>
+              )}
+            </div>
+
+            {/* Engine Checkboxes */}
+            <div className="grid grid-cols-2 gap-1.5">
+              {REVERSE_IMAGE_ENGINES.map((engine) => {
+                const checked = selectedEngines.includes(engine.id);
+                return (
+                  <label
+                    key={engine.id}
+                    data-testid={`reverse-engine-toggle-${engine.id}-${id}`}
+                    className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] transition-colors cursor-pointer select-none ${
+                      checked
+                        ? 'border-gray-600 bg-gray-800 text-gray-100'
+                        : 'border-gray-800 bg-gray-900 text-gray-500 hover:border-gray-700 hover:text-gray-300'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleReverseEngine(engine.id)}
+                      className="h-3 w-3 rounded border-gray-600 bg-gray-950 accent-gray-400"
+                    />
+                    <span className="truncate">{engine.name}</span>
+                  </label>
+                );
+              })}
+            </div>
+
+            {/* Run Search Button */}
+            <button
+              type="button"
+              onClick={() => void handleRunReverseSearch()}
+              disabled={isRunningReverseSearch || selectedEngines.length === 0}
+              data-testid={`run-reverse-search-btn-${id}`}
+              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs font-medium text-gray-100 transition-colors hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+            >
+              {isRunningReverseSearch ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" />
+                  <span>Running Search...</span>
+                </>
+              ) : (
+                <>
+                  <Search className="h-3.5 w-3.5 text-gray-400" />
+                  <span>Run Search</span>
+                </>
+              )}
+            </button>
+
+            {reverseSearchError && (
+              <p
+                role="alert"
+                data-testid={`reverse-search-error-${id}`}
+                className="rounded border border-gray-800 bg-gray-900 px-2 py-1.5 text-[11px] text-gray-400"
+              >
+                {reverseSearchError}
+              </p>
+            )}
+
+            {/* Grouped Clickable Results */}
+            {groupedReverseResults.length > 0 && (
+              <div
+                data-testid={`reverse-search-results-${id}`}
+                className="max-h-48 space-y-2 overflow-y-auto rounded-md border border-gray-800 bg-gray-900/80 p-2"
+              >
+                {groupedReverseResults.map(([engineId, group]) => (
+                  <div key={engineId} className="space-y-1">
+                    <div className="text-[10px] font-medium tracking-wide text-gray-500 uppercase">
+                      {group.engineName}
+                    </div>
+                    <ul className="space-y-1">
+                      {group.items.map((item, idx) => (
+                        <li key={`${engineId}-${idx}-${item.url}`}>
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex items-start justify-between gap-2 rounded border border-gray-800 bg-gray-950 px-2 py-1.5 text-left transition-colors hover:border-gray-600 hover:bg-gray-900"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-[11px] font-medium text-gray-200">
+                                {item.title}
+                              </p>
+                              <p className="truncate font-mono text-[10px] text-gray-500">
+                                {item.domain}
+                              </p>
+                            </div>
+                            <ExternalLink className="mt-0.5 h-3 w-3 shrink-0 text-gray-500" />
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* LLM Synthesis Button */}
+            {reverseResults.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleAnalyzeReverseSearch()}
+                disabled={isSynthesizingReverse || isRunningReverseSearch}
+                data-testid={`analyze-reverse-search-btn-${id}`}
+                className="flex w-full items-center justify-center gap-1.5 rounded-md border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-xs font-medium text-gray-200 transition-colors hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+              >
+                {isSynthesizingReverse ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" />
+                    <span>Analyzing Search Results...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-3.5 w-3.5 text-gray-400" />
+                    <span>Analyze Search Results</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        )}
+
         {/* LLM OSINT Context & Geolocation Analysis Panel */}
         {data.imageUrl && (
           <div className="nodrag nopan space-y-2 border-t border-gray-800 pt-2">
             <button
               type="button"
               onClick={() => void handleRunAiAnalysis()}
-              disabled={isAnalyzingAi || isLoadingMeta}
+              disabled={isAnalyzingAi || isLoadingMeta || isSynthesizingReverse}
               data-testid={`analyze-image-osint-btn-${id}`}
               className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs font-medium text-gray-100 transition-colors hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
             >

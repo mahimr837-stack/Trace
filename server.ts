@@ -46,6 +46,14 @@ import {
   IMAGEN_MODEL_ID,
 } from './src/utils/suspectComposite';
 import { extractImageMetadataFromBuffer } from './src/utils/imageMeta';
+import {
+  buildReverseImageDeepLink,
+  isPublicHttpImageUrl,
+  normalizeReverseImageEngineId,
+  parseScrapedReverseSearchHtml,
+  type ReverseImageEngineId,
+  type ReverseImageSearchResult,
+} from './src/utils/reverseSearch';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -1722,6 +1730,109 @@ export async function startServer() {
       console.error(`[api] POST /api/osint/image-meta failed: ${message}`);
       res.status(isTimeout ? 504 : 502).json({ error: message });
     }
+  });
+
+  // Server-side Reverse Image Search endpoint (Google Lens, Yandex, Bing, TinEye)
+  app.post('/api/osint/reverse-image', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      imageUrl?: unknown;
+      base64?: unknown;
+      engines?: unknown;
+    };
+    const rawImageUrl =
+      typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
+    const rawBase64 =
+      typeof body.base64 === 'string' ? body.base64.trim() : '';
+
+    if (!rawImageUrl && !rawBase64) {
+      res.status(400).json({
+        error: 'Provide an imageUrl or base64 image payload.',
+      });
+      return;
+    }
+
+    const rawEngines = Array.isArray(body.engines)
+      ? body.engines.filter((e): e is string => typeof e === 'string')
+      : ['google-lens', 'yandex', 'bing', 'tineye'];
+
+    const engines: ReverseImageEngineId[] = [];
+    for (const item of rawEngines) {
+      const normalized = normalizeReverseImageEngineId(item);
+      if (normalized && !engines.includes(normalized)) {
+        engines.push(normalized);
+      }
+    }
+
+    if (engines.length === 0) {
+      res.status(400).json({
+        error:
+          'Select at least one valid engine (google-lens, yandex, bing, tineye).',
+      });
+      return;
+    }
+
+    const isPublicUrl = isPublicHttpImageUrl(rawImageUrl);
+    console.log(
+      `[api] POST /api/osint/reverse-image received (engines=${engines.join(',')}, isPublicUrl=${isPublicUrl})`,
+    );
+
+    const perEngineResults = await Promise.all(
+      engines.map(async (engineId): Promise<ReverseImageSearchResult[]> => {
+        const deepLink = buildReverseImageDeepLink(
+          engineId,
+          isPublicUrl ? rawImageUrl : null,
+        );
+
+        // For local/base64 uploads, external search engines cannot fetch localhost/data URLs directly
+        if (!isPublicUrl) {
+          return [deepLink];
+        }
+
+        // For public URLs, attempt a lightweight server-side fetch of visible links with a 5s cap;
+        // if blocked by anti-bot/CAPTCHA/JS-only rendering, cleanly fall back to the constructed deep link.
+        try {
+          const upstreamRes = await fetchWithTimeout(
+            deepLink.url,
+            {
+              method: 'GET',
+              headers: {
+                Accept:
+                  'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                'Accept-Language': 'en-US,en;q=0.9',
+                'User-Agent':
+                  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+              },
+              redirect: 'follow',
+            },
+            5_000,
+            `Reverse Search (${deepLink.engineName})`,
+          );
+
+          if (upstreamRes.ok) {
+            const html = await upstreamRes.text().catch(() => '');
+            const scraped = parseScrapedReverseSearchHtml(engineId, html, 4);
+            if (scraped.length > 0) {
+              return [deepLink, ...scraped];
+            }
+          }
+        } catch (err) {
+          console.warn(
+            `[api] reverse-image scrape skipped for ${engineId}: ${describeErrorCause(err)}`,
+          );
+        }
+
+        return [deepLink];
+      }),
+    );
+
+    const results = perEngineResults.flat();
+    console.log(
+      `[api] POST /api/osint/reverse-image succeeded (engines=${engines.length}, results=${results.length})`,
+    );
+    res.json({
+      results,
+      isPublicUrl,
+    });
   });
 
   // Server-side Target / Suspect Composite Image Generation endpoint (Google Imagen 3 & OpenAI DALL-E 3)

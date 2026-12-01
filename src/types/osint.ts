@@ -7,6 +7,7 @@ import type { PivotPlatformResult, PivotSource } from '../utils/usernamePivot';
 import type { ShodanHostResult } from '../utils/shodanOsint';
 import type { ArchiveSnapshot } from '../utils/archiveOsint';
 import type { ExtractedImageMetadata } from '../utils/imageMeta';
+import type { ReverseImageSearchResult } from '../utils/reverseSearch';
 
 export interface OsintProject {
   id: string;
@@ -29,6 +30,7 @@ export interface ImageNodeData {
   dimensions?: string;
   metadata?: ExtractedImageMetadata | null;
   metaSignature?: string | null;
+  reverseSearchResults?: ReverseImageSearchResult[];
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
 }

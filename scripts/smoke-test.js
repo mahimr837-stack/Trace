@@ -191,6 +191,37 @@ check(
   `HTTP ${imageMetaOk[0]}, dims=${imageMetaOk[1]?.dimensions}, tags=${imageMetaOk[1]?.tagCount}`,
 );
 
+// 3d-iii. Reverse Image Search Proxy (/api/osint/reverse-image)
+const reverseMissing = await fetch(`${BASE}/api/osint/reverse-image`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ engines: ['yandex'] }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/reverse-image rejects missing image payload',
+  reverseMissing[0] === 400 && typeof reverseMissing[1]?.error === 'string',
+  `HTTP ${reverseMissing[0]}`,
+);
+
+const reverseLocal = await fetch(`${BASE}/api/osint/reverse-image`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    imageUrl: '',
+    base64: samplePngDataUrl,
+    engines: ['google-lens', 'yandex', 'bing', 'tineye'],
+  }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/reverse-image returns structured links for all 4 engines',
+  reverseLocal[0] === 200 &&
+    Array.isArray(reverseLocal[1]?.results) &&
+    reverseLocal[1].results.length === 4 &&
+    reverseLocal[1].results.some((item) => item.engine === 'bing') &&
+    reverseLocal[1].results.some((item) => item.engine === 'yandex'),
+  `HTTP ${reverseLocal[0]}, count=${reverseLocal[1]?.results?.length ?? 0}`,
+);
+
 // 3e. Local Filesystem Project Persistence (/api/projects/save, /api/projects, /api/projects/:id, DELETE)
 const smokeProjId = `smoke-proj-${Date.now()}`;
 const saveProj = await fetch(`${BASE}/api/projects/save`, {

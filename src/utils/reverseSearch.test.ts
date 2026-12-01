@@ -105,3 +105,98 @@ test('resolveReverseSearchAction builds direct search URLs for public images and
     targetUrl: 'https://tineye.com/',
   });
 });
+
+test('buildReverseImageDeepLink constructs deep links for Google Lens, Yandex, Bing, and TinEye', async () => {
+  const {
+    buildReverseImageDeepLink,
+    buildReverseSearchSynthesisPrompt,
+    normalizeReverseImageEngineId,
+    parseScrapedReverseSearchHtml,
+    REVERSE_IMAGE_ENGINES,
+    runBackendReverseImageSearch,
+  } = await import('./reverseSearch');
+
+  assert.deepEqual(
+    REVERSE_IMAGE_ENGINES.map((e) => e.id),
+    ['google-lens', 'yandex', 'bing', 'tineye'],
+  );
+
+  assert.equal(normalizeReverseImageEngineId('google'), 'google-lens');
+  assert.equal(normalizeReverseImageEngineId('BING'), 'bing');
+  assert.equal(normalizeReverseImageEngineId('yandex'), 'yandex');
+  assert.equal(normalizeReverseImageEngineId('tineye'), 'tineye');
+  assert.equal(normalizeReverseImageEngineId('unknown'), null);
+
+  const imgUrl = 'https://cdn.example.org/evidence/dock.jpg';
+  const lens = buildReverseImageDeepLink('google-lens', imgUrl);
+  assert.equal(
+    lens.url,
+    `https://lens.google.com/uploadbyurl?url=${encodeURIComponent(imgUrl)}`,
+  );
+  assert.equal(lens.domain, 'lens.google.com');
+  assert.equal(lens.kind, 'deep-link');
+
+  const yandex = buildReverseImageDeepLink('yandex', imgUrl);
+  assert.equal(
+    yandex.url,
+    `https://yandex.com/images/search?rpt=imageview&url=${encodeURIComponent(imgUrl)}`,
+  );
+
+  const bing = buildReverseImageDeepLink('bing', imgUrl);
+  assert.equal(
+    bing.url,
+    `https://www.bing.com/images/search?view=detailv2&iss=sbi&form=SBIVSP&q=imgurl:${encodeURIComponent(imgUrl)}`,
+  );
+  assert.equal(bing.domain, 'bing.com');
+
+  const tineye = buildReverseImageDeepLink('tineye', imgUrl);
+  assert.equal(
+    tineye.url,
+    `https://tineye.com/search?url=${encodeURIComponent(imgUrl)}`,
+  );
+
+  // Local/base64 image falls back cleanly to engine upload homepage
+  const bingLocal = buildReverseImageDeepLink('bing', 'data:image/png;base64,AAA=');
+  assert.equal(bingLocal.url, 'https://www.bing.com/visualsearch');
+
+  // HTML scraping extracts third-party links and filters out internal engine navigation
+  const sampleHtml = `
+    <a href="https://www.bing.com/account">Sign In</a>
+    <a href="https://news.example.com/harbor-incident">Harbor Incident Report</a>
+    <a href="https://en.wikipedia.org/wiki/Port_of_Rotterdam">Port of Rotterdam - Wikipedia</a>
+  `;
+  const scraped = parseScrapedReverseSearchHtml('bing', sampleHtml, 5);
+  assert.equal(scraped.length, 2);
+  assert.equal(scraped[0]?.domain, 'news.example.com');
+  assert.equal(scraped[0]?.title, 'Harbor Incident Report');
+  assert.equal(scraped[0]?.kind, 'match');
+  assert.equal(scraped[1]?.domain, 'en.wikipedia.org');
+
+  // Synthesis prompt includes required instruction and top results
+  const prompt = buildReverseSearchSynthesisPrompt([bing, ...scraped], 'Port Frame');
+  assert.ok(
+    prompt.includes(
+      'Based on these reverse image search results, what is the likely context, origin, or spread of this image? Identify any key domains or entities.',
+    ),
+  );
+  assert.ok(prompt.includes('news.example.com'));
+  assert.ok(prompt.includes('Port of Rotterdam - Wikipedia'));
+
+  // Backend client posts to /api/osint/reverse-image
+  const backendResp = await runBackendReverseImageSearch({
+    imageUrl: imgUrl,
+    engines: ['google-lens', 'bing'],
+    fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+      assert.equal(String(url), '/api/osint/reverse-image');
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      assert.equal(body.imageUrl, imgUrl);
+      assert.deepEqual(body.engines, ['google-lens', 'bing']);
+      return new Response(
+        JSON.stringify({ results: [lens, bing], isPublicUrl: true }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch,
+  });
+  assert.equal(backendResp.isPublicUrl, true);
+  assert.equal(backendResp.results.length, 2);
+});

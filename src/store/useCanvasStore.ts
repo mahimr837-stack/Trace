@@ -113,6 +113,7 @@ import {
   saveProjectToServerOnUnload,
 } from '../utils/projectApi';
 import { buildImageOsintAnalysisPrompt } from '../utils/imageMeta';
+import { buildReverseSearchSynthesisPrompt } from '../utils/reverseSearch';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -429,6 +430,7 @@ interface CanvasState {
   alertMessage: string | null;
   analyzingChatIds: Record<string, boolean>;
   analyzingImageOsintIds: Record<string, boolean>;
+  synthesizingReverseSearchIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -529,6 +531,9 @@ interface CanvasState {
   analyzeImageOsintForNode: (
     imageNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  synthesizeReverseSearchForNode: (
+    imageNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -567,6 +572,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   alertMessage: null,
   analyzingChatIds: {},
   analyzingImageOsintIds: {},
+  synthesizingReverseSearchIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1425,6 +1431,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             sourceLabel: sourceLabel ?? node.data.sourceLabel,
             metadata: null,
             metaSignature: null,
+            reverseSearchResults: [],
             aiAnalysis: null,
             aiModelUsed: null,
           } satisfies ImageNodeData,
@@ -2473,6 +2480,80 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       set((state) => ({
         analyzingImageOsintIds: {
           ...state.analyzingImageOsintIds,
+          [imageNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  synthesizeReverseSearchForNode: async (imageNodeId) => {
+    const initialState = get();
+    const imageNode = initialState.nodes.find((n) => n.id === imageNodeId);
+    if (!imageNode || imageNode.data.kind !== 'image') {
+      return { ok: false, error: 'ImageNode not found.' };
+    }
+
+    const results = imageNode.data.reverseSearchResults ?? [];
+    if (results.length === 0) {
+      const msg = 'Run Reverse Search first before analyzing search results.';
+      set({ alertMessage: msg });
+      return { ok: false, error: msg };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((state) => ({
+      alertMessage: null,
+      synthesizingReverseSearchIds: {
+        ...state.synthesizingReverseSearchIds,
+        [imageNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildReverseSearchSynthesisPrompt(
+        results.slice(0, 10),
+        imageNode.data.title,
+      );
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are an OSINT analyst specializing in image provenance, open-source verification, and entity extraction. Synthesize reverse image search findings clearly and objectively.',
+        promptText,
+        images: [],
+      });
+
+      get().updateImageNodeData(imageNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze reverse search results.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((state) => ({
+        synthesizingReverseSearchIds: {
+          ...state.synthesizingReverseSearchIds,
           [imageNodeId]: false,
         },
       }));
