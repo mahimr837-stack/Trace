@@ -34,6 +34,7 @@ import type {
   CodeNodeData,
   GeoNodeData,
   TextNodeData,
+  ReportNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -73,6 +74,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'codeNode',
   'geoNode',
   'textNode',
+  'reportNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -648,6 +650,23 @@ export function createOsintNode(params: {
         } satisfies TextNodeData,
       };
     }
+    case 'reportNode': {
+      const count = existingNodes.filter((n) => n.type === 'reportNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `report-${index}`,
+        type: 'reportNode',
+        position: explicitPosition ?? { x: 1180, y: 420 + offset },
+        data: {
+          kind: 'report',
+          title: `Intelligence Dossier ${index}`,
+          compiledDossier: null,
+          markdownReport: '',
+          aiModelUsed: null,
+          generatedAt: null,
+        } satisfies ReportNodeData,
+      };
+    }
   }
 }
 
@@ -699,6 +718,7 @@ export const HANDLE_IDS = {
   GEO_IN: 'geo-in',
   GEO_OUT: 'geo-out',
   TEXT_OUT: 'text-out',
+  REPORT_IN: 'report-in',
 } as const;
 
 /**
@@ -1751,6 +1771,14 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromTextOut && toTargetPort;
+  }
+
+  // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)
+  if (sourceNode.type !== 'reportNode' && targetNode.type === 'reportNode') {
+    const toReportIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.REPORT_IN;
+    return toReportIn;
   }
 
   return false;

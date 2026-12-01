@@ -47,6 +47,7 @@ const DEFAULT_DIMENSIONS_BY_TYPE: Record<string, NodeDimensions> = {
   codeNode: { width: 340, height: 440 },
   geoNode: { width: 340, height: 440 },
   textNode: { width: 360, height: 480 },
+  reportNode: { width: 420, height: 520 },
 };
 
 const FALLBACK_NODE_DIMENSIONS: NodeDimensions = {

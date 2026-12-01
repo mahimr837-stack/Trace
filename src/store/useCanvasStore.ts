@@ -52,6 +52,7 @@ import type {
   CodeNodeData,
   GeoNodeData,
   TextNodeData,
+  ReportNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -177,6 +178,11 @@ import {
   type TextEntityCategory,
   type TextPipeTargetKind,
 } from '../utils/textExtract';
+import {
+  buildReportExecutiveSummaryPrompt,
+  compileReportDossier,
+  renderDossierMarkdown,
+} from '../utils/reportDossier';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -513,6 +519,7 @@ interface CanvasState {
   geocodingGeoIds: Record<string, boolean>;
   analyzingGeoTerrainIds: Record<string, boolean>;
   extractingTextIds: Record<string, boolean>;
+  generatingReportIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -576,6 +583,7 @@ interface CanvasState {
   addCodeNode: (position?: { x: number; y: number }) => void;
   addGeoNode: (position?: { x: number; y: number }) => void;
   addTextNode: (position?: { x: number; y: number }) => void;
+  addReportNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -608,6 +616,7 @@ interface CanvasState {
   updateCodeNodeData: (nodeId: string, patch: Partial<CodeNodeData>) => void;
   updateGeoNodeData: (nodeId: string, patch: Partial<GeoNodeData>) => void;
   updateTextNodeData: (nodeId: string, patch: Partial<TextNodeData>) => void;
+  updateReportNodeData: (nodeId: string, patch: Partial<ReportNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -698,6 +707,9 @@ interface CanvasState {
     category: TextEntityCategory,
     value: string,
   ) => void;
+  generateReportDossierForNode: (
+    reportNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -756,6 +768,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   geocodingGeoIds: {},
   analyzingGeoTerrainIds: {},
   extractingTextIds: {},
+  generatingReportIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1725,6 +1738,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().deployNode('textNode', position);
   },
 
+  addReportNode: (position) => {
+    get().deployNode('reportNode', position);
+  },
+
   updateImageNodeTitle: (nodeId, title) => {
     set((state) => ({
       nodes: state.nodes.map((node) => {
@@ -2211,6 +2228,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies TextNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateReportNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'report') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies ReportNodeData,
         };
       }),
     }));
@@ -4307,6 +4339,97 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       } else if (kind === 'phone') {
         void get().runPhoneIntelForNode(targetId);
       }
+    }
+  },
+
+  generateReportDossierForNode: async (reportNodeId) => {
+    const state = get();
+    const reportNode = state.nodes.find((n) => n.id === reportNodeId);
+    if (!reportNode || reportNode.data.kind !== 'report') {
+      return { ok: false, error: 'ReportNode not found.' };
+    }
+
+    const baseDossier = compileReportDossier({
+      reportNodeId,
+      reportTitle: reportNode.data.title || 'Intelligence Dossier',
+      nodes: state.nodes,
+      edges: state.edges,
+    });
+
+    if (baseDossier.sources.length === 0) {
+      return {
+        ok: false,
+        error:
+          'Connect at least one upstream intel node before generating a dossier.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || getProviderMeta(activeProvider).defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      generatingReportIds: { ...s.generatingReportIds, [reportNodeId]: true },
+    }));
+
+    try {
+      const promptText = buildReportExecutiveSummaryPrompt(baseDossier);
+      const executiveSummary = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a senior all-source OSINT intelligence analyst. Produce an objective, concise Executive Summary and actionable next investigative steps grounded strictly in the provided dossier JSON.',
+        promptText,
+        images: [],
+      });
+
+      const finalDossier = {
+        ...baseDossier,
+        executiveSummary,
+        aiModelUsed: resolvedModel,
+      };
+      const markdownReport = renderDossierMarkdown(finalDossier);
+
+      get().updateReportNodeData(reportNodeId, {
+        compiledDossier: finalDossier,
+        markdownReport,
+        aiModelUsed: resolvedModel,
+        generatedAt: finalDossier.generatedAt,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const fallbackMarkdown = renderDossierMarkdown(baseDossier);
+      get().updateReportNodeData(reportNodeId, {
+        compiledDossier: baseDossier,
+        markdownReport: fallbackMarkdown,
+        aiModelUsed: null,
+        generatedAt: baseDossier.generatedAt,
+      });
+
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to synthesize Executive Summary via LLM.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return {
+        ok: false,
+        error: `Dossier compiled without AI summary: ${message}`,
+      };
+    } finally {
+      set((s) => ({
+        generatingReportIds: { ...s.generatingReportIds, [reportNodeId]: false },
+      }));
     }
   },
 

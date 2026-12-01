@@ -1,0 +1,584 @@
+import type { Edge } from 'reactflow';
+import type { OsintNode } from '../types/osint';
+
+export interface CompiledNodeSection {
+  nodeId: string;
+  nodeType: string;
+  kind: string;
+  vector: string;
+  title: string;
+  hopDistance: number;
+  inputs: Record<string, unknown>;
+  results: Record<string, unknown>;
+  aiAnalysis: string | null;
+}
+
+export interface CompiledDossierJson {
+  title: string;
+  generatedAt: string;
+  nodeCount: number;
+  vectors: string[];
+  executiveSummary: string | null;
+  aiModelUsed: string | null;
+  sources: CompiledNodeSection[];
+}
+
+export const REPORT_EXECUTIVE_SUMMARY_PROMPT =
+  'You are an intelligence analyst. Review the following OSINT data collected across multiple vectors (network, identity, geolocation, etc.). Write a concise Executive Summary highlighting the key findings, potential vulnerabilities, and the likely nature of the target. Then, outline the next logical investigative steps.';
+
+/**
+ * Traverses all upstream nodes connected into `reportNodeId` via BFS
+ * (direct connections have hopDistance = 1, upstream ancestors have hopDistance >= 2).
+ */
+export function collectUpstreamNodesForReport(
+  reportNodeId: string,
+  nodes: OsintNode[],
+  edges: Edge[],
+): Array<{ node: OsintNode; hopDistance: number }> {
+  const nodeById = new Map<string, OsintNode>();
+  for (const n of nodes) {
+    nodeById.set(n.id, n);
+  }
+
+  const incomingByTarget = new Map<string, string[]>();
+  for (const edge of edges) {
+    if (!edge.source || !edge.target) continue;
+    const list = incomingByTarget.get(edge.target) ?? [];
+    list.push(edge.source);
+    incomingByTarget.set(edge.target, list);
+  }
+
+  const visited = new Set<string>([reportNodeId]);
+  const queue: Array<{ id: string; hop: number }> = [];
+
+  for (const srcId of incomingByTarget.get(reportNodeId) ?? []) {
+    if (!visited.has(srcId)) {
+      visited.add(srcId);
+      queue.push({ id: srcId, hop: 1 });
+    }
+  }
+
+  const collected: Array<{ node: OsintNode; hopDistance: number }> = [];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    const node = nodeById.get(current.id);
+    if (node && node.data.kind !== 'report') {
+      collected.push({ node, hopDistance: current.hop });
+    }
+    for (const parentId of incomingByTarget.get(current.id) ?? []) {
+      if (!visited.has(parentId)) {
+        visited.add(parentId);
+        queue.push({ id: parentId, hop: current.hop + 1 });
+      }
+    }
+  }
+
+  return collected;
+}
+
+function summarizeNodeForDossier(
+  node: OsintNode,
+  hopDistance: number,
+): CompiledNodeSection {
+  const base = {
+    nodeId: node.id,
+    nodeType: node.type ?? 'unknown',
+    kind: node.data.kind,
+    title: node.data.title || node.id,
+    hopDistance,
+  };
+
+  switch (node.data.kind) {
+    case 'domain':
+      return {
+        ...base,
+        vector: 'Network / Domain',
+        inputs: { domain: node.data.lastCheckedDomain || node.data.domainInput },
+        results: {
+          dns: node.data.dns,
+          subdomains: node.data.subdomains.slice(0, 50),
+          subdomainCount: node.data.subdomains.length,
+          warnings: node.data.warnings ?? [],
+        },
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
+    case 'ipIntel':
+      return {
+        ...base,
+        vector: 'Network / IP',
+        inputs: { ip: node.data.lastResult?.ip || node.data.ipInput },
+        results: node.data.lastResult
+          ? {
+              country: node.data.lastResult.country,
+              region: node.data.lastResult.region,
+              city: node.data.lastResult.city,
+              isp: node.data.lastResult.isp,
+              org: node.data.lastResult.org,
+              asn: node.data.lastResult.asn,
+              flags: {
+                mobile: node.data.lastResult.mobile,
+                proxy: node.data.lastResult.proxy,
+                hosting: node.data.lastResult.hosting,
+              },
+              rdap: node.data.lastResult.rdap,
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
+    case 'identity':
+      return {
+        ...base,
+        vector: 'Identity',
+        inputs: {
+          query: node.data.lastCheckedQuery || node.data.query,
+          type: node.data.queryType,
+        },
+        results: {
+          foundProfiles: node.data.results
+            .filter((r) => r.status === 'found')
+            .map((r) => ({ platform: r.platform, url: r.url })),
+          totalChecked: node.data.results.length,
+        },
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
+    case 'breach':
+      return {
+        ...base,
+        vector: 'Breach / Credentials',
+        inputs: {
+          query: node.data.lastCheckedQuery || node.data.query,
+          type: node.data.queryType,
+        },
+        results: {
+          breachCount: node.data.breaches.length,
+          breaches: node.data.breaches.slice(0, 25).map((b) => ({
+            breach_id: b.breach_id,
+            breach_date: b.breach_date,
+            data_classes: b.data_classes,
+          })),
+        },
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
+    case 'crypto':
+      return {
+        ...base,
+        vector: 'Blockchain / Crypto',
+        inputs: {
+          address: node.data.lastResult?.address || node.data.address,
+          network: node.data.lastResult?.network || node.data.network,
+        },
+        results: node.data.lastResult
+          ? {
+              balance: node.data.lastResult.balance,
+              totalReceived: node.data.lastResult.totalReceived,
+              totalSent: node.data.lastResult.totalSent,
+              txCount: node.data.lastResult.txCount,
+              recentTxs: node.data.lastResult.recentTxs.slice(0, 5),
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
+    case 'web':
+      return {
+        ...base,
+        vector: 'Web Stack',
+        inputs: { url: node.data.lastResult?.url || node.data.urlInput },
+        results: node.data.lastResult
+          ? {
+              status: node.data.lastResult.status,
+              title: node.data.lastResult.title,
+              description: node.data.lastResult.description,
+              technologies: node.data.lastResult.technologies,
+              headers: node.data.lastResult.headers,
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
+    case 'phone':
+      return {
+        ...base,
+        vector: 'Telecom / Phone',
+        inputs: {
+          phone: node.data.lastResult?.e164 || node.data.phoneInput,
+          defaultCountry: node.data.defaultCountry,
+        },
+        results: node.data.lastResult
+          ? {
+              e164: node.data.lastResult.e164,
+              international: node.data.lastResult.international,
+              country: node.data.lastResult.country,
+              region: node.data.lastResult.region,
+              lineType: node.data.lastResult.lineType,
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
+    case 'code':
+      return {
+        ...base,
+        vector: 'Code / Developer',
+        inputs: {
+          query: node.data.lastCheckedQuery || node.data.query,
+          searchType: node.data.lastSearchType || node.data.searchType,
+        },
+        results: {
+          count: node.data.results.length,
+          items: node.data.results.slice(0, 10),
+        },
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
+    case 'geo':
+      return {
+        ...base,
+        vector: 'Geospatial',
+        inputs: {
+          lat: node.data.lastResult?.lat ?? node.data.latInput,
+          lon: node.data.lastResult?.lon ?? node.data.lonInput,
+        },
+        results: node.data.lastResult
+          ? {
+              display_name: node.data.lastResult.display_name,
+              address: node.data.lastResult.address,
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
+    case 'text':
+      return {
+        ...base,
+        vector: 'Text Extraction',
+        inputs: {
+          textLength: node.data.rawText.length,
+          preview: node.data.rawText.trim().slice(0, 200),
+        },
+        results: node.data.extracted ? { ...node.data.extracted } : {},
+        aiAnalysis: null,
+      };
+    case 'image':
+      return {
+        ...base,
+        vector: 'Visual / Image',
+        inputs: {
+          sourceLabel: node.data.sourceLabel ?? null,
+          dimensions: node.data.dimensions ?? null,
+        },
+        results: {
+          metadata: node.data.metadata ?? null,
+          reverseSearchCount: node.data.reverseSearchResults?.length ?? 0,
+        },
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
+    case 'exif':
+      return {
+        ...base,
+        vector: 'EXIF Metadata',
+        inputs: { sourceTitle: node.data.sourceTitle ?? null },
+        results: node.data.summary ? { ...node.data.summary } : {},
+        aiAnalysis: null,
+      };
+    case 'ocr':
+      return {
+        ...base,
+        vector: 'OCR Text',
+        inputs: { sourceTitle: node.data.sourceTitle ?? null },
+        results: {
+          extractedText: node.data.extractedText ?? '',
+          confidence: node.data.confidence ?? null,
+        },
+        aiAnalysis: null,
+      };
+    case 'chat':
+      return {
+        ...base,
+        vector: 'Analyst Thread',
+        inputs: { messageCount: node.data.messages.length },
+        results: {
+          recentMessages: node.data.messages.slice(-6).map((m) => ({
+            role: m.role,
+            content: m.content.slice(0, 600),
+          })),
+        },
+        aiAnalysis: null,
+      };
+    case 'result':
+      return {
+        ...base,
+        vector: 'Forensic Output',
+        inputs: { sourceSummary: node.data.sourceSummary },
+        results: {
+          analysisText: node.data.analysisText,
+          updatedAt: node.data.updatedAt,
+        },
+        aiAnalysis: null,
+      };
+    case 'geoSpy':
+      return {
+        ...base,
+        vector: 'Geospatial',
+        inputs: { sourceTitle: node.data.sourceTitle ?? null },
+        results: node.data.prediction ? { ...node.data.prediction } : {},
+        aiAnalysis: null,
+      };
+    case 'geoIntel':
+      return {
+        ...base,
+        vector: 'Geospatial',
+        inputs: { sourceTitle: node.data.sourceTitle ?? null },
+        results: { clues: node.data.clues },
+        aiAnalysis: null,
+      };
+    case 'pivot':
+      return {
+        ...base,
+        vector: 'Identity',
+        inputs: {
+          username: node.data.lastCheckedUsername || node.data.usernameInput,
+        },
+        results: {
+          found: node.data.results.filter((r) => r.status === 'found'),
+        },
+        aiAnalysis: null,
+      };
+    case 'shodan':
+      return {
+        ...base,
+        vector: 'Network / Shodan',
+        inputs: {
+          query: node.data.lastQuery || node.data.queryInput,
+          mode: node.data.mode ?? null,
+        },
+        results: {
+          total: node.data.total ?? node.data.results.length,
+          hosts: node.data.results.slice(0, 10),
+        },
+        aiAnalysis: null,
+      };
+    case 'archive':
+      return {
+        ...base,
+        vector: 'Web Archive',
+        inputs: { url: node.data.lastCheckedUrl || node.data.urlInput },
+        results: {
+          snapshotCount: node.data.snapshots.length,
+          snapshots: node.data.snapshots.slice(0, 10),
+        },
+        aiAnalysis: null,
+      };
+    case 'dork':
+      return {
+        ...base,
+        vector: 'Search / Dorks',
+        inputs: {
+          targetType: node.data.targetType,
+          sourceSummary: node.data.lastSourceSummary ?? null,
+        },
+        results: { dorks: node.data.dorks },
+        aiAnalysis: null,
+      };
+    case 'forensics':
+      return {
+        ...base,
+        vector: 'Visual Forensics',
+        inputs: { sourceTitle: node.data.sourceTitle ?? null },
+        results: {
+          dimensions: node.data.dimensions ?? null,
+          maxChannelDiff: node.data.maxChannelDiff ?? null,
+          meanChannelDiff: node.data.meanChannelDiff ?? null,
+        },
+        aiAnalysis: null,
+      };
+    default:
+      return {
+        ...base,
+        vector: 'OSINT Source',
+        inputs: {},
+        results: {},
+        aiAnalysis: null,
+      };
+  }
+}
+
+/**
+ * Compiles structured JSON dossier data from all upstream nodes connected to `reportNodeId`.
+ */
+export function compileReportDossier(params: {
+  reportNodeId: string;
+  reportTitle: string;
+  nodes: OsintNode[];
+  edges: Edge[];
+  generatedAt?: string;
+}): CompiledDossierJson {
+  const upstream = collectUpstreamNodesForReport(
+    params.reportNodeId,
+    params.nodes,
+    params.edges,
+  );
+  const sources = upstream.map(({ node, hopDistance }) =>
+    summarizeNodeForDossier(node, hopDistance),
+  );
+  const vectors = Array.from(new Set(sources.map((s) => s.vector)));
+
+  return {
+    title: params.reportTitle.trim() || 'Intelligence Dossier',
+    generatedAt: params.generatedAt ?? new Date().toISOString(),
+    nodeCount: sources.length,
+    vectors,
+    executiveSummary: null,
+    aiModelUsed: null,
+    sources,
+  };
+}
+
+/**
+ * Builds the LLM prompt for Executive Summary synthesis from a compiled dossier.
+ */
+export function buildReportExecutiveSummaryPrompt(
+  dossier: CompiledDossierJson,
+): string {
+  const payload = JSON.stringify(
+    {
+      title: dossier.title,
+      generatedAt: dossier.generatedAt,
+      vectors: dossier.vectors,
+      sources: dossier.sources,
+    },
+    null,
+    2,
+  );
+  const maxChars = 24_000;
+  const trimmedPayload =
+    payload.length > maxChars
+      ? `${payload.slice(0, maxChars)}\n... [truncated]`
+      : payload;
+
+  return `${REPORT_EXECUTIVE_SUMMARY_PROMPT}\n\nCollected OSINT Data (JSON):\n\`\`\`json\n${trimmedPayload}\n\`\`\``;
+}
+
+function formatPrimitiveValue(value: unknown): string {
+  if (value === null || value === undefined) return 'N/A';
+  if (typeof value === 'string') return value.trim() || 'N/A';
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) return 'None';
+    const simple = value.every(
+      (item) =>
+        typeof item === 'string' ||
+        typeof item === 'number' ||
+        typeof item === 'boolean',
+    );
+    if (simple) {
+      return value.slice(0, 12).join(', ') + (value.length > 12 ? ` (+${value.length - 12} more)` : '');
+    }
+    return `${value.length} item(s)`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * Renders a formatted Markdown intelligence dossier, prepending the AI Executive Summary.
+ */
+export function renderDossierMarkdown(dossier: CompiledDossierJson): string {
+  const lines: string[] = [
+    `# ${dossier.title}`,
+    '',
+    `- **Generated:** ${dossier.generatedAt}`,
+    `- **Connected Sources:** ${dossier.nodeCount}`,
+    `- **Vectors:** ${dossier.vectors.length > 0 ? dossier.vectors.join(', ') : 'None'}`,
+  ];
+
+  if (dossier.aiModelUsed) {
+    lines.push(`- **Synthesis Model:** \`${dossier.aiModelUsed}\``);
+  }
+
+  lines.push('', '## Executive Summary', '');
+  if (dossier.executiveSummary?.trim()) {
+    lines.push(dossier.executiveSummary.trim());
+  } else {
+    lines.push(
+      '_Executive summary unavailable (configure an active LLM provider to synthesize multi-vector findings)._',
+    );
+  }
+
+  lines.push('', '---', '', '## Collected Intelligence', '');
+
+  for (const src of dossier.sources) {
+    lines.push(`### ${src.title} (${src.vector})`, '');
+
+    const inputEntries = Object.entries(src.inputs).filter(
+      ([, v]) => v !== null && v !== undefined && v !== '',
+    );
+    if (inputEntries.length > 0) {
+      lines.push('**Inputs:**');
+      for (const [k, v] of inputEntries) {
+        lines.push(`- **${k}:** \`${formatPrimitiveValue(v)}\``);
+      }
+      lines.push('');
+    }
+
+    const resultEntries = Object.entries(src.results).filter(
+      ([, v]) => v !== null && v !== undefined,
+    );
+    if (resultEntries.length > 0) {
+      lines.push('**Findings:**');
+      for (const [k, v] of resultEntries) {
+        if (Array.isArray(v) && v.length > 0 && typeof v[0] === 'object') {
+          lines.push(`- **${k}:** ${v.length} record(s)`);
+          for (const item of v.slice(0, 8)) {
+            lines.push(`  - \`${JSON.stringify(item)}\``);
+          }
+        } else if (typeof v === 'object' && !Array.isArray(v)) {
+          const subEntries = Object.entries(v as Record<string, unknown>).filter(
+            ([, sv]) => sv !== null && sv !== undefined && sv !== '',
+          );
+          if (subEntries.length > 0) {
+            lines.push(`- **${k}:**`);
+            for (const [sk, sv] of subEntries) {
+              lines.push(`  - ${sk}: ${formatPrimitiveValue(sv)}`);
+            }
+          }
+        } else {
+          lines.push(`- **${k}:** ${formatPrimitiveValue(v)}`);
+        }
+      }
+      lines.push('');
+    }
+
+    if (src.aiAnalysis?.trim()) {
+      lines.push('**Node Analyst Notes:**', '', src.aiAnalysis.trim(), '');
+    }
+  }
+
+  return lines.join('\n').trim() + '\n';
+}
+
+export function buildExportFilename(
+  title: string,
+  ext: 'md' | 'json',
+  date = new Date(),
+): string {
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  const stamp = date.toISOString().slice(0, 10);
+  return `${slug || 'trace-dossier'}-${stamp}.${ext}`;
+}
+
+export function triggerBrowserDownload(
+  content: string,
+  filename: string,
+  mimeType: string,
+): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}

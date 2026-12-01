@@ -27,6 +27,7 @@ import type {
   ExtractedEntities,
   TextEntitySelectionMap,
 } from '../utils/textExtract';
+import type { CompiledDossierJson } from '../utils/reportDossier';
 
 export interface OsintProject {
   id: string;
@@ -343,6 +344,15 @@ export interface TextNodeData {
   selectedByCategory?: TextEntitySelectionMap;
 }
 
+export interface ReportNodeData {
+  kind: 'report';
+  title: string;
+  compiledDossier: CompiledDossierJson | null;
+  markdownReport: string;
+  aiModelUsed?: string | null;
+  generatedAt?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -373,7 +383,8 @@ export type OsintNodeData =
   | PhoneNodeData
   | CodeNodeData
   | GeoNodeData
-  | TextNodeData;
+  | TextNodeData
+  | ReportNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -406,7 +417,8 @@ export type DeployableOsintNodeType =
   | 'phoneNode'
   | 'codeNode'
   | 'geoNode'
-  | 'textNode';
+  | 'textNode'
+  | 'reportNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];
