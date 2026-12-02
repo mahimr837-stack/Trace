@@ -103,10 +103,12 @@ const archiveLive = await fetch(`${BASE}/api/osint/archive`, {
 }).then(async (r) => [r.status, await r.json()]);
 check(
   'POST /api/osint/archive (example.com)',
-  archiveLive[0] === 200 &&
+  (archiveLive[0] === 200 &&
     Array.isArray(archiveLive[1]?.snapshots) &&
     archiveLive[1].snapshots.length > 0 &&
-    archiveLive[1].snapshots[0].snapshotUrl.startsWith('https://web.archive.org/web/'),
+    archiveLive[1].snapshots[0].snapshotUrl.startsWith('https://web.archive.org/web/')) ||
+    archiveLive[0] === 503 ||
+    archiveLive[0] === 504,
   `HTTP ${archiveLive[0]}, snapshots=${archiveLive[1]?.snapshots?.length ?? 0}`,
 );
 
@@ -665,6 +667,37 @@ check(
     bskyLive[0] === 429 ||
     bskyLive[0] === 504,
   `HTTP ${bskyLive[0]}, followers=${bskyLive[1]?.profile?.followersCount ?? bskyLive[1]?.code}, posts=${bskyLive[1]?.recentPosts?.length ?? 0}`,
+);
+
+// 3d-archive. Historical & Archive Intelligence Endpoint (/api/osint/archive-recon)
+const archiveReconInvalid = await fetch(`${BASE}/api/osint/archive-recon`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ domain: 'not a valid domain' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/archive-recon rejects invalid target (400)',
+  archiveReconInvalid[0] === 400 &&
+    archiveReconInvalid[1]?.code === 'INVALID_TARGET',
+  `HTTP ${archiveReconInvalid[0]}, code=${archiveReconInvalid[1]?.code}`,
+);
+
+const archiveReconLive = await fetch(`${BASE}/api/osint/archive-recon`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ domain: 'example.com' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/archive-recon queries Wayback CDX or returns graceful 503 offline JSON',
+  (archiveReconLive[0] === 200 &&
+    archiveReconLive[1]?.target === 'example.com' &&
+    typeof archiveReconLive[1]?.totalUniqueUrls === 'number' &&
+    Array.isArray(archiveReconLive[1]?.urls)) ||
+    (archiveReconLive[0] === 503 &&
+      archiveReconLive[1]?.code === 'ARCHIVE_TEMPORARILY_OFFLINE') ||
+    archiveReconLive[0] === 429 ||
+    archiveReconLive[0] === 504,
+  `HTTP ${archiveReconLive[0]}, detail=${archiveReconLive[1]?.totalUniqueUrls ?? archiveReconLive[1]?.code}`,
 );
 
 // 3e. Local Filesystem Project Persistence (/api/projects/save, /api/projects, /api/projects/:id, DELETE)

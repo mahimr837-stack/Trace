@@ -5,7 +5,10 @@ import type { GeoSpyPrediction } from '../utils/geoSpy';
 import type { GeoIntelClue } from '../utils/geoIntel';
 import type { PivotPlatformResult, PivotSource } from '../utils/usernamePivot';
 import type { ShodanHostResult } from '../utils/shodanOsint';
-import type { ArchiveSnapshot } from '../utils/archiveOsint';
+import type {
+  ArchiveReconResult,
+  ArchiveSnapshot,
+} from '../utils/archiveOsint';
 import type { ExtractedImageMetadata } from '../utils/imageMeta';
 import type { ReverseImageSearchResult } from '../utils/reverseSearch';
 import type {
@@ -239,6 +242,10 @@ export interface ArchiveNodeData {
   lastCheckedUrl?: string | null;
   lastSourceSummary?: string | null;
   snapshots: ArchiveSnapshot[];
+  hasQueried?: boolean;
+  reconResult?: ArchiveReconResult | null;
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
 }
 
 export interface IdentityNodeData {

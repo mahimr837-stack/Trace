@@ -36,8 +36,11 @@ import {
   normalizeShodanResponse,
 } from './src/utils/shodanOsint';
 import {
+  ArchiveReconError,
   buildWaybackCdxUrl,
   parseWaybackCdxResponse,
+  runWaybackArchiveRecon,
+  sanitizeArchiveTarget,
 } from './src/utils/archiveOsint';
 import {
   buildOpenAiDalleRequest,
@@ -2365,6 +2368,47 @@ export async function startServer() {
           ? error.message
           : 'Bluesky profile lookup failed.';
       console.error(`[api] POST /api/osint/bluesky-intel failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Historical & Archive Intelligence endpoint (Internet Archive Wayback CDX API)
+  app.post('/api/osint/archive-recon', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { url?: unknown; domain?: unknown };
+    const sanitized = sanitizeArchiveTarget(body.url, body.domain);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_TARGET',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/archive-recon received (target=${sanitized.target})`,
+    );
+
+    try {
+      const result = await runWaybackArchiveRecon({
+        domain: sanitized.target,
+        limit: 100,
+        timeoutMs: 15_000,
+      });
+      console.log(
+        `[api] POST /api/osint/archive-recon succeeded (target=${result.target}, uniqueUrls=${result.totalUniqueUrls})`,
+      );
+      res.json(result);
+    } catch (error) {
+      const status = error instanceof ArchiveReconError ? error.status : 500;
+      const code =
+        error instanceof ArchiveReconError
+          ? error.code
+          : 'ARCHIVE_RECON_FAILED';
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Wayback Machine recon failed.';
+      console.error(`[api] POST /api/osint/archive-recon failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

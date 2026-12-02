@@ -357,12 +357,24 @@ function summarizeNodeForDossier(
       return {
         ...base,
         vector: 'Web Archive',
-        inputs: { url: node.data.lastCheckedUrl || node.data.urlInput },
-        results: {
-          snapshotCount: node.data.snapshots.length,
-          snapshots: node.data.snapshots.slice(0, 10),
+        inputs: {
+          url:
+            node.data.reconResult?.target ||
+            node.data.lastCheckedUrl ||
+            node.data.urlInput,
         },
-        aiAnalysis: null,
+        results: node.data.reconResult
+          ? {
+              totalUniqueUrls: node.data.reconResult.totalUniqueUrls,
+              firstCaptureDate: node.data.reconResult.firstCaptureDate,
+              latestCaptureDate: node.data.reconResult.latestCaptureDate,
+              urls: node.data.reconResult.urls.slice(0, 15),
+            }
+          : {
+              snapshotCount: node.data.snapshots.length,
+              snapshots: node.data.snapshots.slice(0, 10),
+            },
+        aiAnalysis: node.data.aiAnalysis ?? null,
       };
     case 'dork':
       return {

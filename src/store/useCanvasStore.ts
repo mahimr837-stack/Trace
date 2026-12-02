@@ -97,7 +97,10 @@ import {
   sanitizeUsernameInput,
 } from '../utils/usernamePivot';
 import { runShodanSearch } from '../utils/shodanOsint';
-import { runArchiveCheck } from '../utils/archiveOsint';
+import {
+  buildArchiveHistoryPrompt,
+  runBackendArchiveRecon,
+} from '../utils/archiveOsint';
 import {
   CANVAS_SAVE_DEBOUNCE_MS,
   createDebouncedTask,
@@ -542,6 +545,7 @@ interface CanvasState {
   pivotingNodeIds: Record<string, boolean>;
   searchingShodanIds: Record<string, boolean>;
   checkingArchiveIds: Record<string, boolean>;
+  analyzingArchiveHistoryIds: Record<string, boolean>;
   generatingSuspectIds: Record<string, boolean>;
   suspectImageUrls: Record<string, string | null>;
   geoSpyApiKeys: Record<string, string>;
@@ -589,6 +593,7 @@ interface CanvasState {
   addPivotNode: (position?: { x: number; y: number }) => void;
   addDopplerNode: (position?: { x: number; y: number }) => void;
   addSuspectNode: (position?: { x: number; y: number }) => void;
+  addArchiveNode: (position?: { x: number; y: number }) => void;
   addIdentityNode: (position?: { x: number; y: number }) => void;
   addDomainNode: (position?: { x: number; y: number }) => void;
   addBreachNode: (position?: { x: number; y: number }) => void;
@@ -758,6 +763,9 @@ interface CanvasState {
   runArchiveForNode: (
     archiveNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeArchiveHistoryForNode: (
+    archiveNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateSuspectImageForNode: (
     suspectNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -811,6 +819,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   pivotingNodeIds: {},
   searchingShodanIds: {},
   checkingArchiveIds: {},
+  analyzingArchiveHistoryIds: {},
   generatingSuspectIds: {},
   suspectImageUrls: {},
   geoSpyApiKeys: {},
@@ -1732,6 +1741,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addSuspectNode: (position) => {
     get().deployNode('suspectNode', position);
+  },
+
+  addArchiveNode: (position) => {
+    get().deployNode('archiveNode', position);
   },
 
   addIdentityNode: (position) => {
@@ -5040,7 +5053,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
     if (!targetUrl) {
       const msg = !resolvedSource
-        ? 'Enter a URL/domain above or connect a ChatNode / OcrNode.'
+        ? 'Enter a domain or URL above or connect a ChatNode / OcrNode.'
         : resolvedSource.hasText
           ? 'Could not isolate a URL or domain from connected text. Enter one manually above.'
           : 'Connected ChatNode or OcrNode has no text yet. Run extraction or analysis first.';
@@ -5057,24 +5070,131 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     }));
 
     try {
-      const response = await runArchiveCheck({ url: targetUrl });
+      const reconResult = await runBackendArchiveRecon({ target: targetUrl });
       get().updateArchiveNodeData(archiveNodeId, {
-        urlInput: response.url,
-        lastCheckedUrl: response.url,
+        urlInput: reconResult.target,
+        lastCheckedUrl: reconResult.target,
         lastSourceSummary: resolvedSource?.summaryLabel ?? 'Direct input',
-        snapshots: response.snapshots,
+        hasQueried: true,
+        reconResult,
+        snapshots: reconResult.urls.map((u) => ({
+          timestamp: u.timestamp,
+          formattedDate: u.formattedDate,
+          originalUrl: u.originalUrl,
+          snapshotUrl: u.archiveUrl,
+          statusCode: u.statusCode,
+          mimeType: u.mimeType,
+        })),
+        aiAnalysis: null,
+        aiModelUsed: null,
       });
       return { ok: true };
     } catch (error) {
       const message =
         error instanceof Error
           ? error.message
-          : 'Wayback Machine archive check failed.';
+          : 'Wayback Machine archive recon failed.';
       return { ok: false, error: message };
     } finally {
       set((state) => ({
         checkingArchiveIds: {
           ...state.checkingArchiveIds,
+          [archiveNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeArchiveHistoryForNode: async (archiveNodeId) => {
+    const archiveNode = get().nodes.find((n) => n.id === archiveNodeId);
+    if (!archiveNode || archiveNode.data.kind !== 'archive') {
+      return { ok: false, error: 'ArchiveNode not found.' };
+    }
+
+    const reconResult =
+      archiveNode.data.reconResult ??
+      (archiveNode.data.snapshots.length > 0
+        ? {
+            target:
+              archiveNode.data.lastCheckedUrl || archiveNode.data.urlInput,
+            totalUniqueUrls: archiveNode.data.snapshots.length,
+            firstCaptureDate: archiveNode.data.snapshots[0]?.formattedDate ?? null,
+            latestCaptureDate:
+              archiveNode.data.snapshots[archiveNode.data.snapshots.length - 1]
+                ?.formattedDate ?? null,
+            firstTimestamp: archiveNode.data.snapshots[0]?.timestamp ?? null,
+            latestTimestamp:
+              archiveNode.data.snapshots[archiveNode.data.snapshots.length - 1]
+                ?.timestamp ?? null,
+            urls: archiveNode.data.snapshots.map((s) => ({
+              timestamp: s.timestamp,
+              formattedDate: s.formattedDate,
+              originalUrl: s.originalUrl,
+              archiveUrl: s.snapshotUrl,
+              statusCode: s.statusCode,
+              mimeType: s.mimeType,
+            })),
+          }
+        : null);
+
+    if (!reconResult || reconResult.urls.length === 0) {
+      return {
+        ok: false,
+        error:
+          'Query Wayback Machine with archived URLs first before running historical analysis.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || getProviderMeta(activeProvider).defaultModel;
+
+    set((state) => ({
+      alertMessage: null,
+      analyzingArchiveHistoryIds: {
+        ...state.analyzingArchiveHistoryIds,
+        [archiveNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildArchiveHistoryPrompt(reconResult);
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a web infrastructure and historical OSINT analyst. Infer past architecture, deprecated assets, and potential legacy exposure strictly from the provided Wayback Machine URLs.',
+        promptText,
+        images: [],
+      });
+
+      get().updateArchiveNodeData(archiveNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze archive history.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((state) => ({
+        analyzingArchiveHistoryIds: {
+          ...state.analyzingArchiveHistoryIds,
           [archiveNodeId]: false,
         },
       }));

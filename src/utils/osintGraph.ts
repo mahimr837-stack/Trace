@@ -466,6 +466,10 @@ export function createOsintNode(params: {
           lastCheckedUrl: null,
           lastSourceSummary: null,
           snapshots: [],
+          hasQueried: false,
+          reconResult: null,
+          aiAnalysis: null,
+          aiModelUsed: null,
         } satisfies ArchiveNodeData,
       };
     }
@@ -737,6 +741,7 @@ export const HANDLE_IDS = {
   SUSPECT_OUT: 'suspect-out',
   SHODAN_IN: 'shodan-in',
   ARCHIVE_IN: 'archive-in',
+  ARCHIVE_OUT: 'archive-out',
   IDENTITY_IN: 'identity-in',
   IDENTITY_OUT: 'identity-out',
   DOMAIN_IN: 'domain-in',
@@ -983,6 +988,7 @@ export function isValidOsintConnection(
   const sourceIsSuspect = sourceNode.type === 'suspectNode';
   const targetIsSuspect = targetNode.type === 'suspectNode';
   const targetIsShodan = targetNode.type === 'shodanNode';
+  const sourceIsArchive = sourceNode.type === 'archiveNode';
   const targetIsArchive = targetNode.type === 'archiveNode';
   const sourceIsIdentity = sourceNode.type === 'identityNode';
   const targetIsIdentity = targetNode.type === 'identityNode';
@@ -1946,6 +1952,37 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromBlueskyOut && toTargetPort;
+  }
+
+  // ArchiveNode -> ChatNode / ResultNode / DomainNode / WebNode / CodeNode
+  if (
+    sourceIsArchive &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsDomain ||
+      targetIsWeb ||
+      targetIsCode)
+  ) {
+    const fromArchiveOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.ARCHIVE_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromArchiveOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsDomain
+        ? HANDLE_IDS.DOMAIN_IN
+        : targetIsWeb
+          ? HANDLE_IDS.WEB_IN
+          : HANDLE_IDS.CODE_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromArchiveOut && toTargetPort;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

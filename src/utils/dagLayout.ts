@@ -50,6 +50,7 @@ const DEFAULT_DIMENSIONS_BY_TYPE: Record<string, NodeDimensions> = {
   reportNode: { width: 420, height: 520 },
   socialNode: { width: 340, height: 460 },
   blueskyNode: { width: 340, height: 460 },
+  archiveNode: { width: 340, height: 460 },
 };
 
 const FALLBACK_NODE_DIMENSIONS: NodeDimensions = {
