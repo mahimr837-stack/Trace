@@ -625,6 +625,48 @@ check(
   `HTTP ${redditLive[0]}, detail=${redditLive[1]?.profile?.username ?? redditLive[1]?.code}`,
 );
 
+// 3d-bluesky. Bluesky / AT Protocol Social Intelligence Endpoint (/api/osint/bluesky-intel)
+const bskyInvalid = await fetch(`${BASE}/api/osint/bluesky-intel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ handle: 'not a valid handle' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/bluesky-intel rejects invalid handle (400)',
+  bskyInvalid[0] === 400 && bskyInvalid[1]?.code === 'INVALID_HANDLE',
+  `HTTP ${bskyInvalid[0]}, code=${bskyInvalid[1]?.code}`,
+);
+
+const bskyNotFound = await fetch(`${BASE}/api/osint/bluesky-intel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ handle: 'this-handle-does-not-exist-999999.bsky.social' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/bluesky-intel returns 404 for nonexistent profile',
+  (bskyNotFound[0] === 404 && bskyNotFound[1]?.code === 'PROFILE_NOT_FOUND') ||
+    bskyNotFound[0] === 429 ||
+    bskyNotFound[0] === 504,
+  `HTTP ${bskyNotFound[0]}, code=${bskyNotFound[1]?.code}`,
+);
+
+const bskyLive = await fetch(`${BASE}/api/osint/bluesky-intel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ handle: 'jay.bsky.team' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/bluesky-intel fetches live AT Protocol profile & feed (jay.bsky.team)',
+  (bskyLive[0] === 200 &&
+    bskyLive[1]?.profile?.handle === 'jay.bsky.team' &&
+    bskyLive[1]?.profile?.followersCount > 0 &&
+    Array.isArray(bskyLive[1]?.recentPosts) &&
+    bskyLive[1].recentPosts.length > 0) ||
+    bskyLive[0] === 429 ||
+    bskyLive[0] === 504,
+  `HTTP ${bskyLive[0]}, followers=${bskyLive[1]?.profile?.followersCount ?? bskyLive[1]?.code}, posts=${bskyLive[1]?.recentPosts?.length ?? 0}`,
+);
+
 // 3e. Local Filesystem Project Persistence (/api/projects/save, /api/projects, /api/projects/:id, DELETE)
 const smokeProjId = `smoke-proj-${Date.now()}`;
 const saveProj = await fetch(`${BASE}/api/projects/save`, {

@@ -36,6 +36,7 @@ import type {
   TextNodeData,
   ReportNodeData,
   SocialNodeData,
+  BlueskyNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -77,6 +78,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'textNode',
   'reportNode',
   'socialNode',
+  'blueskyNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -686,6 +688,23 @@ export function createOsintNode(params: {
         } satisfies SocialNodeData,
       };
     }
+    case 'blueskyNode': {
+      const count = existingNodes.filter((n) => n.type === 'blueskyNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `bluesky-${index}`,
+        type: 'blueskyNode',
+        position: explicitPosition ?? { x: 820, y: 620 + offset },
+        data: {
+          kind: 'bluesky',
+          title: `Bluesky Intel ${index}`,
+          handleInput: '',
+          lastResult: null,
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies BlueskyNodeData,
+      };
+    }
   }
 }
 
@@ -740,6 +759,8 @@ export const HANDLE_IDS = {
   REPORT_IN: 'report-in',
   SOCIAL_IN: 'social-in',
   SOCIAL_OUT: 'social-out',
+  BLUESKY_IN: 'bluesky-in',
+  BLUESKY_OUT: 'bluesky-out',
 } as const;
 
 /**
@@ -984,6 +1005,8 @@ export function isValidOsintConnection(
   const sourceIsText = sourceNode.type === 'textNode';
   const sourceIsSocial = sourceNode.type === 'socialNode';
   const targetIsSocial = targetNode.type === 'socialNode';
+  const sourceIsBluesky = sourceNode.type === 'blueskyNode';
+  const targetIsBluesky = targetNode.type === 'blueskyNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -1854,6 +1877,75 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromSocialOut && toTargetPort;
+  }
+
+  // IdentityNode / CodeNode / DomainNode / SocialNode / OcrNode / ChatNode -> BlueskyNode
+  if (
+    (sourceIsIdentity ||
+      sourceIsCode ||
+      sourceIsDomain ||
+      sourceIsSocial ||
+      sourceIsOcr ||
+      sourceIsChat) &&
+    targetIsBluesky
+  ) {
+    const expectedOut = sourceIsIdentity
+      ? HANDLE_IDS.IDENTITY_OUT
+      : sourceIsCode
+        ? HANDLE_IDS.CODE_OUT
+        : sourceIsDomain
+          ? HANDLE_IDS.DOMAIN_OUT
+          : sourceIsSocial
+            ? HANDLE_IDS.SOCIAL_OUT
+            : sourceIsOcr
+              ? HANDLE_IDS.OCR_OUT
+              : HANDLE_IDS.CHAT_RESULT_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toBlueskyIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.BLUESKY_IN;
+    return fromSourceOut && toBlueskyIn;
+  }
+
+  // BlueskyNode -> ChatNode / ResultNode / IdentityNode / CodeNode / DomainNode / SocialNode / GeoNode / PivotNode
+  if (
+    sourceIsBluesky &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsIdentity ||
+      targetIsCode ||
+      targetIsDomain ||
+      targetIsSocial ||
+      targetIsGeo ||
+      targetIsPivot)
+  ) {
+    const fromBlueskyOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.BLUESKY_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromBlueskyOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsIdentity
+        ? HANDLE_IDS.IDENTITY_IN
+        : targetIsCode
+          ? HANDLE_IDS.CODE_IN
+          : targetIsDomain
+            ? HANDLE_IDS.DOMAIN_IN
+            : targetIsSocial
+              ? HANDLE_IDS.SOCIAL_IN
+              : targetIsGeo
+                ? HANDLE_IDS.GEO_IN
+                : HANDLE_IDS.PIVOT_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromBlueskyOut && toTargetPort;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

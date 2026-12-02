@@ -54,6 +54,7 @@ import type {
   TextNodeData,
   ReportNodeData,
   SocialNodeData,
+  BlueskyNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -189,6 +190,11 @@ import {
   runBackendRedditIntel,
   sanitizeRedditUsername,
 } from '../utils/redditIntel';
+import {
+  buildBlueskyBehaviorPrompt,
+  runBackendBlueskyIntel,
+  sanitizeBlueskyHandle,
+} from '../utils/blueskyIntel';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -528,6 +534,8 @@ interface CanvasState {
   generatingReportIds: Record<string, boolean>;
   analyzingSocialIds: Record<string, boolean>;
   analyzingSocialBehaviorIds: Record<string, boolean>;
+  analyzingBlueskyIds: Record<string, boolean>;
+  analyzingBlueskyBehaviorIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -593,6 +601,7 @@ interface CanvasState {
   addTextNode: (position?: { x: number; y: number }) => void;
   addReportNode: (position?: { x: number; y: number }) => void;
   addSocialNode: (position?: { x: number; y: number }) => void;
+  addBlueskyNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -627,6 +636,7 @@ interface CanvasState {
   updateTextNodeData: (nodeId: string, patch: Partial<TextNodeData>) => void;
   updateReportNodeData: (nodeId: string, patch: Partial<ReportNodeData>) => void;
   updateSocialNodeData: (nodeId: string, patch: Partial<SocialNodeData>) => void;
+  updateBlueskyNodeData: (nodeId: string, patch: Partial<BlueskyNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -726,6 +736,12 @@ interface CanvasState {
   analyzeSocialBehaviorForNode: (
     socialNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runBlueskyIntelForNode: (
+    blueskyNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeBlueskyBehaviorForNode: (
+    blueskyNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -787,6 +803,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   generatingReportIds: {},
   analyzingSocialIds: {},
   analyzingSocialBehaviorIds: {},
+  analyzingBlueskyIds: {},
+  analyzingBlueskyBehaviorIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1764,6 +1782,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().deployNode('socialNode', position);
   },
 
+  addBlueskyNode: (position) => {
+    get().deployNode('blueskyNode', position);
+  },
+
   updateImageNodeTitle: (nodeId, title) => {
     set((state) => ({
       nodes: state.nodes.map((node) => {
@@ -2280,6 +2302,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies SocialNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateBlueskyNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'bluesky') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies BlueskyNodeData,
         };
       }),
     }));
@@ -4578,6 +4615,125 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingSocialBehaviorIds: {
           ...s.analyzingSocialBehaviorIds,
           [socialNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runBlueskyIntelForNode: async (blueskyNodeId) => {
+    const blueskyNode = get().nodes.find((n) => n.id === blueskyNodeId);
+    if (!blueskyNode || blueskyNode.data.kind !== 'bluesky') {
+      return { ok: false, error: 'BlueskyNode not found.' };
+    }
+
+    const sanitized = sanitizeBlueskyHandle(blueskyNode.data.handleInput);
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingBlueskyIds: { ...s.analyzingBlueskyIds, [blueskyNodeId]: true },
+    }));
+
+    try {
+      const intel = await runBackendBlueskyIntel({
+        handle: sanitized.handle,
+      });
+
+      get().updateBlueskyNodeData(blueskyNodeId, {
+        handleInput: intel.profile.handle,
+        lastResult: intel,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Bluesky profile lookup failed.',
+      };
+    } finally {
+      set((s) => ({
+        analyzingBlueskyIds: {
+          ...s.analyzingBlueskyIds,
+          [blueskyNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeBlueskyBehaviorForNode: async (blueskyNodeId) => {
+    const blueskyNode = get().nodes.find((n) => n.id === blueskyNodeId);
+    if (!blueskyNode || blueskyNode.data.kind !== 'bluesky') {
+      return { ok: false, error: 'BlueskyNode not found.' };
+    }
+
+    if (!blueskyNode.data.lastResult) {
+      return {
+        ok: false,
+        error:
+          'Analyze a Bluesky profile first before running behavioral profiling.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || getProviderMeta(activeProvider).defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingBlueskyBehaviorIds: {
+        ...s.analyzingBlueskyBehaviorIds,
+        [blueskyNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildBlueskyBehaviorPrompt(
+        blueskyNode.data.lastResult,
+      );
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a social media OSINT and behavioral intelligence analyst. Build an objective behavioral profile and highlight potential OPSEC leaks strictly from the supplied Bluesky activity.',
+        promptText,
+        images: [],
+      });
+
+      get().updateBlueskyNodeData(blueskyNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze Bluesky behavior.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingBlueskyBehaviorIds: {
+          ...s.analyzingBlueskyBehaviorIds,
+          [blueskyNodeId]: false,
         },
       }));
     }

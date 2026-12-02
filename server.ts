@@ -107,6 +107,11 @@ import {
   runRedditIntel,
   sanitizeRedditUsername,
 } from './src/utils/redditIntel';
+import {
+  BlueskyIntelError,
+  runBlueskyIntel,
+  sanitizeBlueskyHandle,
+} from './src/utils/blueskyIntel';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2320,6 +2325,46 @@ export async function startServer() {
           ? error.message
           : 'Reddit profile lookup failed.';
       console.error(`[api] POST /api/osint/reddit-intel failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Social Intelligence endpoint (Bluesky / AT Protocol public API)
+  app.post('/api/osint/bluesky-intel', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { handle?: unknown };
+    const sanitized = sanitizeBlueskyHandle(body.handle);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_HANDLE',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/bluesky-intel received (handle=${sanitized.handle})`,
+    );
+
+    try {
+      const intel = await runBlueskyIntel({
+        handle: sanitized.handle,
+        timeoutMs: 10_000,
+      });
+      console.log(
+        `[api] POST /api/osint/bluesky-intel succeeded (handle=${intel.profile.handle}, followers=${intel.profile.followersCount}, posts=${intel.recentPosts.length})`,
+      );
+      res.json(intel);
+    } catch (error) {
+      const status = error instanceof BlueskyIntelError ? error.status : 500;
+      const code =
+        error instanceof BlueskyIntelError
+          ? error.code
+          : 'BLUESKY_INTEL_FAILED';
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Bluesky profile lookup failed.';
+      console.error(`[api] POST /api/osint/bluesky-intel failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

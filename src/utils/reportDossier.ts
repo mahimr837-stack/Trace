@@ -403,6 +403,21 @@ function summarizeNodeForDossier(
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 'bluesky':
+      return {
+        ...base,
+        vector: 'Social / Bluesky',
+        inputs: {
+          handle: node.data.lastResult?.profile.handle || node.data.handleInput,
+        },
+        results: node.data.lastResult
+          ? {
+              profile: node.data.lastResult.profile,
+              recentPosts: node.data.lastResult.recentPosts.slice(0, 5),
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
     default:
       return {
         ...base,

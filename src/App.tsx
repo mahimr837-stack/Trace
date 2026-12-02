@@ -17,6 +17,7 @@ import {
   Activity,
   AlertCircle,
   ArrowLeft,
+  AtSign,
   Camera,
   Code,
   Compass,
@@ -83,6 +84,7 @@ import { GeoNode } from './components/nodes/GeoNode';
 import { TextNode } from './components/nodes/TextNode';
 import { ReportNode } from './components/nodes/ReportNode';
 import { SocialNode } from './components/nodes/SocialNode';
+import { BlueskyNode } from './components/nodes/BlueskyNode';
 import { Dashboard } from './components/Dashboard';
 import { GlobalSettingsModal } from './components/GlobalSettingsModal';
 import { RedBezierEdge } from './components/edges/RedBezierEdge';
@@ -138,6 +140,7 @@ const nodeTypes: NodeTypes = {
   textNode: TextNode,
   reportNode: ReportNode,
   socialNode: SocialNode,
+  blueskyNode: BlueskyNode,
 };
 
 const edgeTypes: EdgeTypes = {
@@ -872,6 +875,22 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
 
             <button
               type="button"
+              draggable
+              onDragStart={(e) => handleToolbarNodeDragStart(e, 'blueskyNode')}
+              onDragEnd={handleToolbarNodeDragEnd}
+              onClick={() => deployNode('blueskyNode')}
+              aria-label="Add Bluesky Intel Node"
+              data-testid="add-bluesky-node-btn"
+              data-node-type="blueskyNode"
+              title="Click to add or drag onto canvas"
+              className="inline-flex cursor-grab select-none items-center gap-1 rounded-lg px-1 py-1.5 text-[11px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100 hover:text-neutral-900 active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 whitespace-nowrap shrink-0"
+            >
+              <AtSign className="h-3 w-3 text-[#ff4d4d] pointer-events-none" />
+              <span className="pointer-events-none">Bluesky</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => fitView({ padding: 0.22, duration: 280 })}
               aria-label="Fit canvas to nodes"
               title="Fit canvas to nodes"
@@ -1019,7 +1038,8 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
               node.type === 'codeNode' ||
               node.type === 'geoNode' ||
               node.type === 'textNode' ||
-              node.type === 'socialNode'
+              node.type === 'socialNode' ||
+              node.type === 'blueskyNode'
             ) {
               return '#525252';
             }

@@ -29,6 +29,7 @@ import type {
 } from '../utils/textExtract';
 import type { CompiledDossierJson } from '../utils/reportDossier';
 import type { RedditIntelResult } from '../utils/redditIntel';
+import type { BlueskyIntelResult } from '../utils/blueskyIntel';
 
 export interface OsintProject {
   id: string;
@@ -363,6 +364,15 @@ export interface SocialNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface BlueskyNodeData {
+  kind: 'bluesky';
+  title: string;
+  handleInput: string;
+  lastResult: BlueskyIntelResult | null;
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -395,7 +405,8 @@ export type OsintNodeData =
   | GeoNodeData
   | TextNodeData
   | ReportNodeData
-  | SocialNodeData;
+  | SocialNodeData
+  | BlueskyNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -430,7 +441,8 @@ export type DeployableOsintNodeType =
   | 'geoNode'
   | 'textNode'
   | 'reportNode'
-  | 'socialNode';
+  | 'socialNode'
+  | 'blueskyNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];
