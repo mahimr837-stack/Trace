@@ -37,6 +37,7 @@ import type {
   ReportNodeData,
   SocialNodeData,
   BlueskyNodeData,
+  EmailNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -79,6 +80,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'reportNode',
   'socialNode',
   'blueskyNode',
+  'emailNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -709,6 +711,25 @@ export function createOsintNode(params: {
         } satisfies BlueskyNodeData,
       };
     }
+    case 'emailNode': {
+      const count = existingNodes.filter((n) => n.type === 'emailNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `email-${index}`,
+        type: 'emailNode',
+        position: explicitPosition ?? { x: 860, y: 640 + offset },
+        data: {
+          kind: 'email',
+          title: `Email Intel ${index}`,
+          mode: 'email',
+          emailInput: '',
+          headersInput: '',
+          lastResult: null,
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies EmailNodeData,
+      };
+    }
   }
 }
 
@@ -766,6 +787,8 @@ export const HANDLE_IDS = {
   SOCIAL_OUT: 'social-out',
   BLUESKY_IN: 'bluesky-in',
   BLUESKY_OUT: 'bluesky-out',
+  EMAIL_IN: 'email-in',
+  EMAIL_OUT: 'email-out',
 } as const;
 
 /**
@@ -1013,6 +1036,8 @@ export function isValidOsintConnection(
   const targetIsSocial = targetNode.type === 'socialNode';
   const sourceIsBluesky = sourceNode.type === 'blueskyNode';
   const targetIsBluesky = targetNode.type === 'blueskyNode';
+  const sourceIsEmail = sourceNode.type === 'emailNode';
+  const targetIsEmail = targetNode.type === 'emailNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -1983,6 +2008,72 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromArchiveOut && toTargetPort;
+  }
+
+  // IdentityNode / BreachNode / DomainNode / TextNode / OcrNode / ChatNode -> EmailNode
+  if (
+    (sourceIsIdentity ||
+      sourceIsBreach ||
+      sourceIsDomain ||
+      sourceIsText ||
+      sourceIsOcr ||
+      sourceIsChat) &&
+    targetIsEmail
+  ) {
+    const expectedOut = sourceIsIdentity
+      ? HANDLE_IDS.IDENTITY_OUT
+      : sourceIsBreach
+        ? HANDLE_IDS.BREACH_OUT
+        : sourceIsDomain
+          ? HANDLE_IDS.DOMAIN_OUT
+          : sourceIsText
+            ? HANDLE_IDS.TEXT_OUT
+            : sourceIsOcr
+              ? HANDLE_IDS.OCR_OUT
+              : HANDLE_IDS.CHAT_RESULT_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toEmailIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.EMAIL_IN;
+    return fromSourceOut && toEmailIn;
+  }
+
+  // EmailNode -> ChatNode / ResultNode / DomainNode / IpIntelNode / IdentityNode / BreachNode / PivotNode
+  if (
+    sourceIsEmail &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsDomain ||
+      targetIsIpIntel ||
+      targetIsIdentity ||
+      targetIsBreach ||
+      targetIsPivot)
+  ) {
+    const fromEmailOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.EMAIL_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromEmailOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsDomain
+        ? HANDLE_IDS.DOMAIN_IN
+        : targetIsIpIntel
+          ? HANDLE_IDS.IP_INTEL_IN
+          : targetIsIdentity
+            ? HANDLE_IDS.IDENTITY_IN
+            : targetIsBreach
+              ? HANDLE_IDS.BREACH_IN
+              : HANDLE_IDS.PIVOT_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromEmailOut && toTargetPort;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

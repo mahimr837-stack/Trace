@@ -430,6 +430,37 @@ function summarizeNodeForDossier(
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 'email':
+      return {
+        ...base,
+        vector: 'Email Infrastructure',
+        inputs: {
+          mode: node.data.mode,
+          email: node.data.lastResult?.email || node.data.emailInput || null,
+        },
+        results: node.data.lastResult
+          ? {
+              domainIntel: node.data.lastResult.domainIntel,
+              headersIntel: node.data.lastResult.headersIntel
+                ? {
+                    from: node.data.lastResult.headersIntel.from,
+                    to: node.data.lastResult.headersIntel.to,
+                    returnPath: node.data.lastResult.headersIntel.returnPath,
+                    xOriginatingIp:
+                      node.data.lastResult.headersIntel.xOriginatingIp,
+                    hops: node.data.lastResult.headersIntel.hops.map((h) => ({
+                      hop: h.hopNumber,
+                      ip: h.ip,
+                      fromHost: h.fromHost,
+                      byHost: h.byHost,
+                      timestamp: h.timestampIso ?? h.timestamp,
+                    })),
+                  }
+                : null,
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
     default:
       return {
         ...base,

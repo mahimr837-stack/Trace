@@ -115,6 +115,8 @@ import {
   runBlueskyIntel,
   sanitizeBlueskyHandle,
 } from './src/utils/blueskyIntel';
+import { EmailIntelError } from './src/utils/emailIntel';
+import { runEmailIntel } from './src/utils/emailIntelDns';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2409,6 +2411,33 @@ export async function startServer() {
           ? error.message
           : 'Wayback Machine recon failed.';
       console.error(`[api] POST /api/osint/archive-recon failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Email Infrastructure & Header Intelligence endpoint
+  app.post('/api/osint/email-intel', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { email?: unknown; headers?: unknown };
+
+    try {
+      const intel = await runEmailIntel({
+        email: body.email,
+        headers: body.headers,
+        timeoutMs: 8_000,
+      });
+      console.log(
+        `[api] POST /api/osint/email-intel succeeded (mode=${intel.mode}, domain=${intel.domainIntel?.domain ?? 'n/a'}, hops=${intel.headersIntel?.hops.length ?? 0})`,
+      );
+      res.json(intel);
+    } catch (error) {
+      const status = error instanceof EmailIntelError ? error.status : 500;
+      const code =
+        error instanceof EmailIntelError ? error.code : 'EMAIL_INTEL_FAILED';
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Email intelligence lookup failed.';
+      console.error(`[api] POST /api/osint/email-intel failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

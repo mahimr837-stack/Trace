@@ -55,6 +55,7 @@ import type {
   ReportNodeData,
   SocialNodeData,
   BlueskyNodeData,
+  EmailNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -198,6 +199,11 @@ import {
   runBackendBlueskyIntel,
   sanitizeBlueskyHandle,
 } from '../utils/blueskyIntel';
+import {
+  buildEmailContextPrompt,
+  runBackendEmailIntel,
+  validateEmailInput,
+} from '../utils/emailIntel';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -539,6 +545,8 @@ interface CanvasState {
   analyzingSocialBehaviorIds: Record<string, boolean>;
   analyzingBlueskyIds: Record<string, boolean>;
   analyzingBlueskyBehaviorIds: Record<string, boolean>;
+  analyzingEmailIds: Record<string, boolean>;
+  analyzingEmailContextIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -607,6 +615,7 @@ interface CanvasState {
   addReportNode: (position?: { x: number; y: number }) => void;
   addSocialNode: (position?: { x: number; y: number }) => void;
   addBlueskyNode: (position?: { x: number; y: number }) => void;
+  addEmailNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -642,6 +651,7 @@ interface CanvasState {
   updateReportNodeData: (nodeId: string, patch: Partial<ReportNodeData>) => void;
   updateSocialNodeData: (nodeId: string, patch: Partial<SocialNodeData>) => void;
   updateBlueskyNodeData: (nodeId: string, patch: Partial<BlueskyNodeData>) => void;
+  updateEmailNodeData: (nodeId: string, patch: Partial<EmailNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -747,6 +757,12 @@ interface CanvasState {
   analyzeBlueskyBehaviorForNode: (
     blueskyNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runEmailIntelForNode: (
+    emailNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeEmailContextForNode: (
+    emailNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -813,6 +829,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingSocialBehaviorIds: {},
   analyzingBlueskyIds: {},
   analyzingBlueskyBehaviorIds: {},
+  analyzingEmailIds: {},
+  analyzingEmailContextIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1625,11 +1643,43 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    let pendingEmailPipeTargetId: string | null = null;
+    if (
+      sourceNode &&
+      sourceNode.data.kind === 'text' &&
+      targetNode &&
+      targetNode.data.kind === 'email'
+    ) {
+      const selectedEmail =
+        sourceNode.data.selectedByCategory?.emails ??
+        sourceNode.data.extracted?.emails?.[0];
+      if (selectedEmail) {
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 'email') {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              mode: 'email',
+              emailInput: selectedEmail,
+            } satisfies EmailNodeData,
+          };
+        });
+        pendingEmailPipeTargetId = targetNode.id;
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingEmailPipeTargetId) {
+      void get().runEmailIntelForNode(pendingEmailPipeTargetId);
+    }
 
     if (pendingTextPipeTrigger) {
       const { targetId, kind } = pendingTextPipeTrigger;
@@ -1797,6 +1847,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addBlueskyNode: (position) => {
     get().deployNode('blueskyNode', position);
+  },
+
+  addEmailNode: (position) => {
+    get().deployNode('emailNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -2330,6 +2384,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies BlueskyNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateEmailNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'email') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies EmailNodeData,
         };
       }),
     }));
@@ -4747,6 +4816,136 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingBlueskyBehaviorIds: {
           ...s.analyzingBlueskyBehaviorIds,
           [blueskyNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runEmailIntelForNode: async (emailNodeId) => {
+    const emailNode = get().nodes.find((n) => n.id === emailNodeId);
+    if (!emailNode || emailNode.data.kind !== 'email') {
+      return { ok: false, error: 'EmailNode not found.' };
+    }
+
+    const mode = emailNode.data.mode;
+    let payload: { email?: string; headers?: string };
+
+    if (mode === 'email') {
+      const validated = validateEmailInput(emailNode.data.emailInput);
+      if (!validated.valid) {
+        return { ok: false, error: validated.error };
+      }
+      payload = { email: validated.email };
+    } else {
+      const trimmedHeaders = emailNode.data.headersInput.trim();
+      if (!trimmedHeaders) {
+        return {
+          ok: false,
+          error: 'Paste raw email headers to analyze routing hops.',
+        };
+      }
+      payload = { headers: trimmedHeaders };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingEmailIds: { ...s.analyzingEmailIds, [emailNodeId]: true },
+    }));
+
+    try {
+      const intel = await runBackendEmailIntel(payload);
+
+      get().updateEmailNodeData(emailNodeId, {
+        ...(payload.email ? { emailInput: payload.email } : {}),
+        lastResult: intel,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Email intelligence lookup failed.',
+      };
+    } finally {
+      set((s) => ({
+        analyzingEmailIds: {
+          ...s.analyzingEmailIds,
+          [emailNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeEmailContextForNode: async (emailNodeId) => {
+    const emailNode = get().nodes.find((n) => n.id === emailNodeId);
+    if (!emailNode || emailNode.data.kind !== 'email') {
+      return { ok: false, error: 'EmailNode not found.' };
+    }
+
+    if (!emailNode.data.lastResult) {
+      return {
+        ok: false,
+        error:
+          'Analyze an email address or raw headers first before running email context analysis.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || getProviderMeta(activeProvider).defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingEmailContextIds: {
+        ...s.analyzingEmailContextIds,
+        [emailNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildEmailContextPrompt(emailNode.data.lastResult);
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are an email security and OSINT infrastructure analyst. Evaluate DNS authentication posture (MX, SPF, DMARC) and SMTP Received routing hops strictly from the supplied telemetry.',
+        promptText,
+        images: [],
+      });
+
+      get().updateEmailNodeData(emailNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze email context.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingEmailContextIds: {
+          ...s.analyzingEmailContextIds,
+          [emailNodeId]: false,
         },
       }));
     }

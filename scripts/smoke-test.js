@@ -700,6 +700,55 @@ check(
   `HTTP ${archiveReconLive[0]}, detail=${archiveReconLive[1]?.totalUniqueUrls ?? archiveReconLive[1]?.code}`,
 );
 
+// 3d-email. Email Infrastructure & Header Intelligence Endpoint (/api/osint/email-intel)
+const emailInvalid = await fetch(`${BASE}/api/osint/email-intel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ email: 'not-an-email' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/email-intel rejects invalid email (400)',
+  emailInvalid[0] === 400 && emailInvalid[1]?.code === 'INVALID_EMAIL',
+  `HTTP ${emailInvalid[0]}, code=${emailInvalid[1]?.code}`,
+);
+
+const emailDisposable = await fetch(`${BASE}/api/osint/email-intel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ email: 'burner@mailinator.com' }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/email-intel inspects MX/SPF/DMARC and flags disposable domain',
+  emailDisposable[0] === 200 &&
+    emailDisposable[1]?.domainIntel?.domain === 'mailinator.com' &&
+    emailDisposable[1]?.domainIntel?.isDisposable === true &&
+    Array.isArray(emailDisposable[1]?.domainIntel?.mx),
+  `HTTP ${emailDisposable[0]}, disposable=${emailDisposable[1]?.domainIntel?.isDisposable}, mx=${emailDisposable[1]?.domainIntel?.mx?.length ?? 0}`,
+);
+
+const emailHeaders = await fetch(`${BASE}/api/osint/email-intel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    headers:
+      'Return-Path: <sender@example.com>\r\n' +
+      'Received: from mx2.example.org (198.51.100.22) by inbox.target.net; Tue, 01 Dec 2026 12:05:00 +0000\r\n' +
+      'Received: from laptop.local ([203.0.113.9]) by mx2.example.org; Tue, 01 Dec 2026 12:04:00 +0000\r\n' +
+      'X-Originating-IP: [203.0.113.9]\r\n' +
+      'From: Alice <sender@example.com>\r\n' +
+      'To: Bob <bob@target.net>\r\n',
+  }),
+}).then(async (r) => [r.status, await r.json()]);
+check(
+  'POST /api/osint/email-intel parses raw headers and chronological Received hops',
+  emailHeaders[0] === 200 &&
+    emailHeaders[1]?.headersIntel?.xOriginatingIp === '203.0.113.9' &&
+    emailHeaders[1]?.headersIntel?.hops?.length === 2 &&
+    emailHeaders[1]?.headersIntel?.hops?.[0]?.ip === '203.0.113.9' &&
+    emailHeaders[1]?.headersIntel?.hops?.[1]?.ip === '198.51.100.22',
+  `HTTP ${emailHeaders[0]}, hops=${emailHeaders[1]?.headersIntel?.hops?.length ?? 0}, origin=${emailHeaders[1]?.headersIntel?.xOriginatingIp}`,
+);
+
 // 3e. Local Filesystem Project Persistence (/api/projects/save, /api/projects, /api/projects/:id, DELETE)
 const smokeProjId = `smoke-proj-${Date.now()}`;
 const saveProj = await fetch(`${BASE}/api/projects/save`, {
