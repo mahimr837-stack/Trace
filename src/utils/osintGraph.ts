@@ -53,6 +53,7 @@ import type {
   VtRepNodeData,
   MapperNodeData,
   CaseMetaNodeData,
+  BikroyNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -111,6 +112,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'vtRepNode',
   'mapperNode',
   'caseMetaNode',
+  'bikroyNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -1039,6 +1041,27 @@ export function createOsintNode(params: {
         } satisfies CaseMetaNodeData,
       };
     }
+    case 'bikroyNode': {
+      const count = existingNodes.filter(
+        (n) => n.type === 'bikroyNode',
+      ).length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `bikroy-${index}`,
+        type: 'bikroyNode',
+        position: explicitPosition ?? { x: 1040, y: 700 + offset },
+        data: {
+          kind: 'bikroy',
+          title: `Bikroy BD Intel ${index}`,
+          queryInput: '',
+          lastCheckedQuery: null,
+          hasSearched: false,
+          results: [],
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies BikroyNodeData,
+      };
+    }
   }
 }
 
@@ -1126,6 +1149,8 @@ export const HANDLE_IDS = {
   VT_REP_OUT: 'vt-rep-out',
   MAPPER_IN: 'mapper-in',
   CASE_META_OUT: 'case-meta-out',
+  BIKROY_IN: 'bikroy-in',
+  BIKROY_OUT: 'bikroy-out',
 } as const;
 
 /**
@@ -1401,6 +1426,8 @@ export function isValidOsintConnection(
   const targetIsUrlhaus = targetNode.type === 'urlhausNode';
   const sourceIsVtRep = sourceNode.type === 'vtRepNode';
   const targetIsVtRep = targetNode.type === 'vtRepNode';
+  const sourceIsBikroy = sourceNode.type === 'bikroyNode';
+  const targetIsBikroy = targetNode.type === 'bikroyNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -3127,6 +3154,60 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromVtRepOut && toTargetPort;
+  }
+
+  // TextNode (Phone) / PhoneNode / IdentityNode / SearchNode -> BikroyNode (BIKROY_IN)
+  if (
+    (sourceIsText || sourceIsPhone || sourceIsIdentity || sourceIsSearch) &&
+    targetIsBikroy
+  ) {
+    const expectedOut = sourceIsText
+      ? HANDLE_IDS.TEXT_OUT
+      : sourceIsPhone
+        ? HANDLE_IDS.PHONE_OUT
+        : sourceIsIdentity
+          ? HANDLE_IDS.IDENTITY_OUT
+          : HANDLE_IDS.SEARCH_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toBikroyIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.BIKROY_IN;
+    return fromSourceOut && toBikroyIn;
+  }
+
+  // BikroyNode (BIKROY_OUT) -> ChatNode / ResultNode / PhoneNode / IdentityNode / GeoNode / WebNode
+  if (
+    sourceIsBikroy &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsPhone ||
+      targetIsIdentity ||
+      targetIsGeo ||
+      targetIsWeb)
+  ) {
+    const fromBikroyOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.BIKROY_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromBikroyOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsPhone
+        ? HANDLE_IDS.PHONE_IN
+        : targetIsIdentity
+          ? HANDLE_IDS.IDENTITY_IN
+          : targetIsGeo
+            ? HANDLE_IDS.GEO_IN
+            : HANDLE_IDS.WEB_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromBikroyOut && toTargetPort;
   }
 
   // CaseMetaNode (CASE_META_OUT) -> ReportNode (REPORT_IN)

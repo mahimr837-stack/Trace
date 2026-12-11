@@ -72,6 +72,7 @@ import type {
   VtRepNodeData,
   MapperNodeData,
   CaseMetaNodeData,
+  BikroyNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -298,6 +299,11 @@ import {
   sanitizeVtTarget,
   type VtTargetType,
 } from '../utils/vtReputation';
+import {
+  buildBikroySellerPrompt,
+  runBackendBikroySearch,
+  sanitizeBikroyQuery,
+} from '../utils/bikroyIntel';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -666,6 +672,8 @@ interface CanvasState {
   analyzingUrlhausThreatIds: Record<string, boolean>;
   checkingVtRepIds: Record<string, boolean>;
   analyzingVtHistoryIds: Record<string, boolean>;
+  searchingBikroyIds: Record<string, boolean>;
+  analyzingBikroySellerIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -755,6 +763,7 @@ interface CanvasState {
   addVtRepNode: (position?: { x: number; y: number }) => void;
   addMapperNode: (position?: { x: number; y: number }) => void;
   addCaseMetaNode: (position?: { x: number; y: number }) => void;
+  addBikroyNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -838,6 +847,10 @@ interface CanvasState {
   updateCaseMetaNodeData: (
     nodeId: string,
     patch: Partial<CaseMetaNodeData>,
+  ) => void;
+  updateBikroyNodeData: (
+    nodeId: string,
+    patch: Partial<BikroyNodeData>,
   ) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
@@ -1022,6 +1035,12 @@ interface CanvasState {
   analyzeVtHistoryForNode: (
     vtRepNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runBikroySearchForNode: (
+    bikroyNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeBikroySellerForNode: (
+    bikroyNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -1115,6 +1134,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingUrlhausThreatIds: {},
   checkingVtRepIds: {},
   analyzingVtHistoryIds: {},
+  searchingBikroyIds: {},
+  analyzingBikroySellerIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -2827,11 +2848,66 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    let pendingBikroyPipeTargetId: string | null = null;
+    if (sourceNode && targetNode && targetNode.data.kind === 'bikroy') {
+      let pipedQuery: string | null = null;
+
+      if (sourceNode.data.kind === 'phone') {
+        pipedQuery =
+          (
+            sourceNode.data.lastResult?.national ||
+            sourceNode.data.lastResult?.e164 ||
+            sourceNode.data.phoneInput
+          ).trim() || null;
+      } else if (sourceNode.data.kind === 'text') {
+        const selectedPhone = sourceNode.data.selectedByCategory?.phones;
+        const firstPhone =
+          selectedPhone || sourceNode.data.extracted?.phones?.[0];
+        if (firstPhone) {
+          pipedQuery = firstPhone;
+        } else {
+          const emailVal =
+            sourceNode.data.selectedByCategory?.emails ||
+            sourceNode.data.extracted?.emails?.[0];
+          pipedQuery = emailVal ? emailVal.split('@')[0] : null;
+        }
+      } else if (sourceNode.data.kind === 'identity') {
+        pipedQuery =
+          (sourceNode.data.lastCheckedQuery || sourceNode.data.query).trim() ||
+          null;
+      } else if (sourceNode.data.kind === 'search') {
+        pipedQuery =
+          (sourceNode.data.lastCheckedQuery || sourceNode.data.query).trim() ||
+          null;
+      }
+
+      if (pipedQuery) {
+        const finalQuery = pipedQuery;
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 'bikroy') {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              queryInput: finalQuery,
+            } satisfies BikroyNodeData,
+          };
+        });
+        pendingBikroyPipeTargetId = targetNode.id;
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingBikroyPipeTargetId) {
+      void get().runBikroySearchForNode(pendingBikroyPipeTargetId);
+    }
 
     if (pendingVtRepPipeTargetId) {
       void get().runVtRepForNode(pendingVtRepPipeTargetId);
@@ -3128,6 +3204,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addCaseMetaNode: (position) => {
     get().deployNode('caseMetaNode', position);
+  },
+
+  addBikroyNode: (position) => {
+    get().deployNode('bikroyNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -3901,6 +3981,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies CaseMetaNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateBikroyNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'bikroy') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies BikroyNodeData,
         };
       }),
     }));
@@ -7705,6 +7800,126 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingVtHistoryIds: {
           ...s.analyzingVtHistoryIds,
           [vtRepNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runBikroySearchForNode: async (bikroyNodeId) => {
+    const bikroyNode = get().nodes.find((n) => n.id === bikroyNodeId);
+    if (!bikroyNode || bikroyNode.data.kind !== 'bikroy') {
+      return { ok: false, error: 'BikroyNode not found.' };
+    }
+
+    const sanitized = sanitizeBikroyQuery(bikroyNode.data.queryInput);
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      searchingBikroyIds: {
+        ...s.searchingBikroyIds,
+        [bikroyNodeId]: true,
+      },
+    }));
+
+    try {
+      const results = await runBackendBikroySearch({ query: sanitized.query });
+      get().updateBikroyNodeData(bikroyNodeId, {
+        queryInput: sanitized.query,
+        lastCheckedQuery: sanitized.query,
+        hasSearched: true,
+        results,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error ? error.message : 'Bikroy search failed.',
+      };
+    } finally {
+      set((s) => ({
+        searchingBikroyIds: {
+          ...s.searchingBikroyIds,
+          [bikroyNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeBikroySellerForNode: async (bikroyNodeId) => {
+    const bikroyNode = get().nodes.find((n) => n.id === bikroyNodeId);
+    if (!bikroyNode || bikroyNode.data.kind !== 'bikroy') {
+      return { ok: false, error: 'BikroyNode not found.' };
+    }
+
+    if (bikroyNode.data.results.length === 0) {
+      return {
+        ok: false,
+        error:
+          'Search Bikroy with active listings first before analyzing the seller.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingBikroySellerIds: {
+        ...s.analyzingBikroySellerIds,
+        [bikroyNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildBikroySellerPrompt({
+        query: bikroyNode.data.lastCheckedQuery || bikroyNode.data.queryInput,
+        listings: bikroyNode.data.results,
+      });
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a regional OSINT analyst specializing in South Asian online marketplaces and classifieds. Infer seller type (individual vs commercial reseller), geographic operating footprint, and behavioral patterns strictly from the provided Bikroy listings.',
+        promptText,
+        images: [],
+      });
+
+      get().updateBikroyNodeData(bikroyNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze Bikroy seller listings.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingBikroySellerIds: {
+          ...s.analyzingBikroySellerIds,
+          [bikroyNodeId]: false,
         },
       }));
     }

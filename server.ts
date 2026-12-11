@@ -190,6 +190,12 @@ import {
   sanitizeVtTarget,
   VtReputationError,
 } from './src/utils/vtReputation';
+import {
+  BikroySearchError,
+  MAX_BIKROY_RESULTS,
+  sanitizeBikroyQuery,
+} from './src/utils/bikroyIntel';
+import { runBikroySearch } from './src/utils/bikroyScraper';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -3072,6 +3078,43 @@ export async function startServer() {
           ? error.message
           : 'VirusTotal reputation lookup failed.';
       console.error(`[api] POST /api/osint/vt-reputation failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Localized Bangladesh Classifieds OSINT — Bikroy Search endpoint
+  app.post('/api/osint/bikroy-search', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { query?: unknown };
+    const sanitized = sanitizeBikroyQuery(body.query);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_QUERY',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/bikroy-search received (query=${sanitized.query.slice(0, 120)})`,
+    );
+
+    try {
+      const listings = await runBikroySearch({
+        query: sanitized.query,
+        limit: MAX_BIKROY_RESULTS,
+        timeoutMs: 10_000,
+      });
+      console.log(
+        `[api] POST /api/osint/bikroy-search succeeded (query=${sanitized.query.slice(0, 80)}, count=${listings.length})`,
+      );
+      res.json(listings);
+    } catch (error) {
+      const status = error instanceof BikroySearchError ? error.status : 500;
+      const code =
+        error instanceof BikroySearchError ? error.code : 'BIKROY_SEARCH_FAILED';
+      const message =
+        error instanceof Error ? error.message : 'Bikroy search failed.';
+      console.error(`[api] POST /api/osint/bikroy-search failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });
