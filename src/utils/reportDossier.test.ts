@@ -320,4 +320,116 @@ describe('ReportNode graph validation (REPORT_IN)', () => {
       'ReportNode -> ReportNode should be rejected',
     );
   });
+
+  it('prepends CASE METADATA attribution block when CaseMetaNode is connected and omits it otherwise', () => {
+    const reportNode = createOsintNode({
+      nodeType: 'reportNode',
+      index: 1,
+      existingNodes: [],
+    });
+    const caseMetaNode: OsintNode = {
+      id: 'casemeta-2',
+      type: 'caseMetaNode',
+      position: { x: 0, y: 0 },
+      data: {
+        kind: 'caseMeta',
+        title: 'Case Attribution',
+        caseId: 'CASE-2026-042 / Operation Nightwatch',
+        analystName: 'A. Mercer',
+        targetDescription: 'Suspected phishing infrastructure targeting regional banks.',
+        classification: 'SECRET',
+      },
+    };
+    const domainNode: OsintNode = {
+      id: 'domain-3',
+      type: 'domainNode',
+      position: { x: 0, y: 200 },
+      data: {
+        kind: 'domain',
+        title: 'Target Domain',
+        domainInput: 'phish-bank.example',
+        lastCheckedDomain: 'phish-bank.example',
+        dns: null,
+        subdomains: [],
+      },
+    };
+
+    assert.equal(
+      isValidOsintConnection(
+        {
+          source: caseMetaNode.id,
+          sourceHandle: HANDLE_IDS.CASE_META_OUT,
+          target: reportNode.id,
+          targetHandle: HANDLE_IDS.REPORT_IN,
+        },
+        [caseMetaNode, reportNode],
+      ),
+      true,
+    );
+
+    const edgesWithMeta: Edge[] = [
+      {
+        id: 'e-meta',
+        source: caseMetaNode.id,
+        target: reportNode.id,
+        sourceHandle: HANDLE_IDS.CASE_META_OUT,
+        targetHandle: HANDLE_IDS.REPORT_IN,
+      },
+      {
+        id: 'e-dom',
+        source: domainNode.id,
+        target: reportNode.id,
+        sourceHandle: HANDLE_IDS.DOMAIN_OUT,
+        targetHandle: HANDLE_IDS.REPORT_IN,
+      },
+    ];
+
+    const withMetaDossier = compileReportDossier({
+      reportNodeId: reportNode.id,
+      reportTitle: 'Nightwatch Brief',
+      nodes: [reportNode, caseMetaNode, domainNode],
+      edges: edgesWithMeta,
+      generatedAt: '2026-12-11T19:00:00.000Z',
+    });
+
+    assert.ok(withMetaDossier.caseMetadata);
+    assert.equal(
+      withMetaDossier.caseMetadata?.caseId,
+      'CASE-2026-042 / Operation Nightwatch',
+    );
+    assert.equal(withMetaDossier.caseMetadata?.analystName, 'A. Mercer');
+    assert.equal(withMetaDossier.caseMetadata?.classification, 'SECRET');
+    assert.equal(withMetaDossier.caseMetadata?.date, '2026-12-11');
+    assert.equal(withMetaDossier.nodeCount, 1);
+
+    const mdWithMeta = renderDossierMarkdown(withMetaDossier);
+    assert.ok(mdWithMeta.startsWith('## CASE METADATA\n'));
+    assert.ok(mdWithMeta.includes('CASE-2026-042 / Operation Nightwatch'));
+    assert.ok(mdWithMeta.includes('A. Mercer'));
+    assert.ok(mdWithMeta.includes('2026-12-11'));
+    assert.ok(mdWithMeta.includes('**SECRET**'));
+    assert.ok(
+      mdWithMeta.includes(
+        'Suspected phishing infrastructure targeting regional banks.',
+      ),
+    );
+    assert.ok(
+      mdWithMeta.indexOf('## CASE METADATA') <
+        mdWithMeta.indexOf('# Nightwatch Brief'),
+    );
+
+    // Fallback when no CaseMetaNode is connected
+    const withoutMetaDossier = compileReportDossier({
+      reportNodeId: reportNode.id,
+      reportTitle: 'Nightwatch Brief',
+      nodes: [reportNode, domainNode],
+      edges: [edgesWithMeta[1]!],
+      generatedAt: '2026-12-11T19:00:00.000Z',
+    });
+
+    assert.equal(withoutMetaDossier.caseMetadata, null);
+    const mdWithoutMeta = renderDossierMarkdown(withoutMetaDossier);
+    assert.equal(mdWithoutMeta.includes('## CASE METADATA'), false);
+    assert.ok(mdWithoutMeta.startsWith('# Nightwatch Brief\n'));
+  });
 });

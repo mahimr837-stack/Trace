@@ -71,6 +71,7 @@ import type {
   UrlhausNodeData,
   VtRepNodeData,
   MapperNodeData,
+  CaseMetaNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -753,6 +754,7 @@ interface CanvasState {
   addUrlhausNode: (position?: { x: number; y: number }) => void;
   addVtRepNode: (position?: { x: number; y: number }) => void;
   addMapperNode: (position?: { x: number; y: number }) => void;
+  addCaseMetaNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -832,6 +834,10 @@ interface CanvasState {
   updateMapperNodeData: (
     nodeId: string,
     patch: Partial<MapperNodeData>,
+  ) => void;
+  updateCaseMetaNodeData: (
+    nodeId: string,
+    patch: Partial<CaseMetaNodeData>,
   ) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
@@ -3120,6 +3126,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().deployNode('mapperNode', position);
   },
 
+  addCaseMetaNode: (position) => {
+    get().deployNode('caseMetaNode', position);
+  },
+
   updateImageNodeTitle: (nodeId, title) => {
     set((state) => ({
       nodes: state.nodes.map((node) => {
@@ -3876,6 +3886,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies MapperNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateCaseMetaNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'caseMeta') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies CaseMetaNodeData,
         };
       }),
     }));

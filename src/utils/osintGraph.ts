@@ -52,6 +52,7 @@ import type {
   UrlhausNodeData,
   VtRepNodeData,
   MapperNodeData,
+  CaseMetaNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -109,6 +110,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'urlhausNode',
   'vtRepNode',
   'mapperNode',
+  'caseMetaNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -1018,6 +1020,25 @@ export function createOsintNode(params: {
         } satisfies MapperNodeData,
       };
     }
+    case 'caseMetaNode': {
+      const count = existingNodes.filter(
+        (n) => n.type === 'caseMetaNode',
+      ).length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `casemeta-${index}`,
+        type: 'caseMetaNode',
+        position: explicitPosition ?? { x: 80, y: 120 + offset },
+        data: {
+          kind: 'caseMeta',
+          title: `Case Metadata ${index}`,
+          caseId: '',
+          analystName: '',
+          targetDescription: '',
+          classification: 'UNCLASSIFIED',
+        } satisfies CaseMetaNodeData,
+      };
+    }
   }
 }
 
@@ -1104,6 +1125,7 @@ export const HANDLE_IDS = {
   VT_REP_IN: 'vt-rep-in',
   VT_REP_OUT: 'vt-rep-out',
   MAPPER_IN: 'mapper-in',
+  CASE_META_OUT: 'case-meta-out',
 } as const;
 
 /**
@@ -3105,6 +3127,17 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromVtRepOut && toTargetPort;
+  }
+
+  // CaseMetaNode (CASE_META_OUT) -> ReportNode (REPORT_IN)
+  if (sourceNode.type === 'caseMetaNode' && targetNode.type === 'reportNode') {
+    const fromCaseMetaOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.CASE_META_OUT;
+    const toReportIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.REPORT_IN;
+    return fromCaseMetaOut && toReportIn;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

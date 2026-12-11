@@ -547,6 +547,21 @@ export interface MapperNodeData {
   generatedAt?: string | null;
 }
 
+export type CaseClassification =
+  | 'UNCLASSIFIED'
+  | 'CONFIDENTIAL'
+  | 'SECRET'
+  | 'TOP SECRET';
+
+export interface CaseMetaNodeData {
+  kind: 'caseMeta';
+  title: string;
+  caseId: string;
+  analystName: string;
+  targetDescription: string;
+  classification: CaseClassification;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -595,7 +610,8 @@ export type OsintNodeData =
   | TwitterNodeData
   | UrlhausNodeData
   | VtRepNodeData
-  | MapperNodeData;
+  | MapperNodeData
+  | CaseMetaNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -646,7 +662,8 @@ export type DeployableOsintNodeType =
   | 'twitterNode'
   | 'urlhausNode'
   | 'vtRepNode'
-  | 'mapperNode';
+  | 'mapperNode'
+  | 'caseMetaNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

@@ -1,5 +1,13 @@
 import type { Edge } from 'reactflow';
-import type { OsintNode } from '../types/osint';
+import type { CaseClassification, OsintNode } from '../types/osint';
+
+export interface CompiledCaseMetadata {
+  caseId: string;
+  analystName: string;
+  targetDescription: string;
+  classification: CaseClassification;
+  date: string;
+}
 
 export interface CompiledNodeSection {
   nodeId: string;
@@ -18,6 +26,7 @@ export interface CompiledDossierJson {
   generatedAt: string;
   nodeCount: number;
   vectors: string[];
+  caseMetadata?: CompiledCaseMetadata | null;
   executiveSummary: string | null;
   aiModelUsed: string | null;
   sources: CompiledNodeSection[];
@@ -750,16 +759,36 @@ export function compileReportDossier(params: {
     params.nodes,
     params.edges,
   );
-  const sources = upstream.map(({ node, hopDistance }) =>
-    summarizeNodeForDossier(node, hopDistance),
-  );
+  const generatedAt = params.generatedAt ?? new Date().toISOString();
+
+  const caseMetaEntry = upstream.find(({ node }) => node.data.kind === 'caseMeta');
+  const caseMetadata: CompiledCaseMetadata | null =
+    caseMetaEntry && caseMetaEntry.node.data.kind === 'caseMeta'
+      ? {
+          caseId:
+            caseMetaEntry.node.data.caseId.trim() ||
+            caseMetaEntry.node.data.title.trim() ||
+            'Unspecified Case',
+          analystName:
+            caseMetaEntry.node.data.analystName.trim() || 'Unassigned',
+          targetDescription:
+            caseMetaEntry.node.data.targetDescription.trim() || 'N/A',
+          classification: caseMetaEntry.node.data.classification,
+          date: generatedAt.slice(0, 10),
+        }
+      : null;
+
+  const sources = upstream
+    .filter(({ node }) => node.data.kind !== 'caseMeta')
+    .map(({ node, hopDistance }) => summarizeNodeForDossier(node, hopDistance));
   const vectors = Array.from(new Set(sources.map((s) => s.vector)));
 
   return {
     title: params.reportTitle.trim() || 'Intelligence Dossier',
-    generatedAt: params.generatedAt ?? new Date().toISOString(),
+    generatedAt,
     nodeCount: sources.length,
     vectors,
+    caseMetadata,
     executiveSummary: null,
     aiModelUsed: null,
     sources,
@@ -776,6 +805,7 @@ export function buildReportExecutiveSummaryPrompt(
     {
       title: dossier.title,
       generatedAt: dossier.generatedAt,
+      ...(dossier.caseMetadata ? { caseMetadata: dossier.caseMetadata } : {}),
       vectors: dossier.vectors,
       sources: dossier.sources,
     },
@@ -817,13 +847,30 @@ function formatPrimitiveValue(value: unknown): string {
  * Renders a formatted Markdown intelligence dossier, prepending the AI Executive Summary.
  */
 export function renderDossierMarkdown(dossier: CompiledDossierJson): string {
-  const lines: string[] = [
+  const lines: string[] = [];
+
+  if (dossier.caseMetadata) {
+    lines.push(
+      '## CASE METADATA',
+      '',
+      `- **Case ID / Name:** ${dossier.caseMetadata.caseId}`,
+      `- **Analyst:** ${dossier.caseMetadata.analystName}`,
+      `- **Date:** ${dossier.caseMetadata.date}`,
+      `- **Classification:** **${dossier.caseMetadata.classification}**`,
+      `- **Target Description:** ${dossier.caseMetadata.targetDescription}`,
+      '',
+      '---',
+      '',
+    );
+  }
+
+  lines.push(
     `# ${dossier.title}`,
     '',
     `- **Generated:** ${dossier.generatedAt}`,
     `- **Connected Sources:** ${dossier.nodeCount}`,
     `- **Vectors:** ${dossier.vectors.length > 0 ? dossier.vectors.join(', ') : 'None'}`,
-  ];
+  );
 
   if (dossier.aiModelUsed) {
     lines.push(`- **Synthesis Model:** \`${dossier.aiModelUsed}\``);
