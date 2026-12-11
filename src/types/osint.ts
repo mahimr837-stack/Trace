@@ -55,6 +55,10 @@ import type {
   UrlhausIntelResult,
   UrlhausQueryType,
 } from '../utils/urlhausIntel';
+import type {
+  VtReputationResult,
+  VtTargetType,
+} from '../utils/vtReputation';
 
 export interface OsintProject {
   id: string;
@@ -525,6 +529,16 @@ export interface UrlhausNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface VtRepNodeData {
+  kind: 'vtRep';
+  title: string;
+  targetInput: string;
+  targetType: VtTargetType;
+  lastResult: VtReputationResult | null;
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -571,7 +585,8 @@ export type OsintNodeData =
   | CveNodeData
   | S3NodeData
   | TwitterNodeData
-  | UrlhausNodeData;
+  | UrlhausNodeData
+  | VtRepNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -620,7 +635,8 @@ export type DeployableOsintNodeType =
   | 'cveNode'
   | 's3Node'
   | 'twitterNode'
-  | 'urlhausNode';
+  | 'urlhausNode'
+  | 'vtRepNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

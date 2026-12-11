@@ -64,6 +64,7 @@ const DEFAULT_DIMENSIONS_BY_TYPE: Record<string, NodeDimensions> = {
   s3Node: { width: 350, height: 460 },
   twitterNode: { width: 350, height: 480 },
   urlhausNode: { width: 350, height: 480 },
+  vtRepNode: { width: 350, height: 480 },
 };
 
 const FALLBACK_NODE_DIMENSIONS: NodeDimensions = {

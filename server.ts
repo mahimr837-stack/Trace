@@ -185,6 +185,11 @@ import {
   sanitizeUrlhausQuery,
   UrlhausIntelError,
 } from './src/utils/urlhausIntel';
+import {
+  runVtReputationLookup,
+  sanitizeVtTarget,
+  VtReputationError,
+} from './src/utils/vtReputation';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2967,6 +2972,56 @@ export async function startServer() {
           ? error.message
           : 'URLhaus intelligence lookup failed.';
       console.error(`[api] POST /api/osint/urlhaus-intel failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Passive DNS & Domain/IP Reputation — VirusTotal v3 endpoint
+  app.post('/api/osint/vt-reputation', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { target?: unknown; type?: unknown };
+    const sanitized = sanitizeVtTarget(body.target, body.type);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_TARGET',
+      });
+      return;
+    }
+
+    const vtApiKey = process.env.VIRUSTOTAL_API_KEY?.trim() || '';
+    if (!vtApiKey) {
+      res.status(400).json({
+        error:
+          'VIRUSTOTAL_API_KEY is not configured. Add VIRUSTOTAL_API_KEY to your .env file.',
+        code: 'MISSING_VT_API_KEY',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/vt-reputation received (type=${sanitized.type}, target=${sanitized.target})`,
+    );
+
+    try {
+      const result = await runVtReputationLookup({
+        target: sanitized.target,
+        type: sanitized.type,
+        apiKey: vtApiKey,
+        timeoutMs: 10_000,
+      });
+      console.log(
+        `[api] POST /api/osint/vt-reputation succeeded (target=${result.target}, reputation=${result.reputation}, resolutions=${result.resolutions.length})`,
+      );
+      res.json(result);
+    } catch (error) {
+      const status = error instanceof VtReputationError ? error.status : 500;
+      const code =
+        error instanceof VtReputationError ? error.code : 'VT_LOOKUP_FAILED';
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'VirusTotal reputation lookup failed.';
+      console.error(`[api] POST /api/osint/vt-reputation failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

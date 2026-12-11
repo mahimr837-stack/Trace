@@ -50,6 +50,7 @@ import type {
   S3NodeData,
   TwitterNodeData,
   UrlhausNodeData,
+  VtRepNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -105,6 +106,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   's3Node',
   'twitterNode',
   'urlhausNode',
+  'vtRepNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -976,6 +978,26 @@ export function createOsintNode(params: {
         } satisfies UrlhausNodeData,
       };
     }
+    case 'vtRepNode': {
+      const count = existingNodes.filter(
+        (n) => n.type === 'vtRepNode',
+      ).length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `vtrep-${index}`,
+        type: 'vtRepNode',
+        position: explicitPosition ?? { x: 1000, y: 680 + offset },
+        data: {
+          kind: 'vtRep',
+          title: `VirusTotal pDNS ${index}`,
+          targetInput: '',
+          targetType: 'domain',
+          lastResult: null,
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies VtRepNodeData,
+      };
+    }
   }
 }
 
@@ -1059,6 +1081,8 @@ export const HANDLE_IDS = {
   TWITTER_OUT: 'twitter-out',
   URLHAUS_IN: 'urlhaus-in',
   URLHAUS_OUT: 'urlhaus-out',
+  VT_REP_IN: 'vt-rep-in',
+  VT_REP_OUT: 'vt-rep-out',
 } as const;
 
 /**
@@ -1332,6 +1356,8 @@ export function isValidOsintConnection(
   const targetIsTwitter = targetNode.type === 'twitterNode';
   const sourceIsUrlhaus = sourceNode.type === 'urlhausNode';
   const targetIsUrlhaus = targetNode.type === 'urlhausNode';
+  const sourceIsVtRep = sourceNode.type === 'vtRepNode';
+  const targetIsVtRep = targetNode.type === 'vtRepNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -2983,6 +3009,81 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromUrlhausOut && toTargetPort;
+  }
+
+  // DomainNode / IpIntelNode / UrlTraceNode / TextNode / WebNode / SearchNode / ThreatIntelNode / UrlhausNode / WhoisNode -> VtRepNode (VT_REP_IN)
+  if (
+    (sourceIsDomain ||
+      sourceIsIpIntel ||
+      sourceIsUrlTrace ||
+      sourceIsText ||
+      sourceIsWeb ||
+      sourceIsSearch ||
+      sourceIsThreatIntel ||
+      sourceIsUrlhaus ||
+      sourceIsWhois) &&
+    targetIsVtRep
+  ) {
+    const expectedOut = sourceIsDomain
+      ? HANDLE_IDS.DOMAIN_OUT
+      : sourceIsIpIntel
+        ? HANDLE_IDS.IP_INTEL_OUT
+        : sourceIsUrlTrace
+          ? HANDLE_IDS.URL_TRACE_OUT
+          : sourceIsText
+            ? HANDLE_IDS.TEXT_OUT
+            : sourceIsWeb
+              ? HANDLE_IDS.WEB_OUT
+              : sourceIsSearch
+                ? HANDLE_IDS.SEARCH_OUT
+                : sourceIsThreatIntel
+                  ? HANDLE_IDS.THREAT_INTEL_OUT
+                  : sourceIsUrlhaus
+                    ? HANDLE_IDS.URLHAUS_OUT
+                    : HANDLE_IDS.WHOIS_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toVtRepIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.VT_REP_IN;
+    return fromSourceOut && toVtRepIn;
+  }
+
+  // VtRepNode (VT_REP_OUT) -> ChatNode / ResultNode / DomainNode / IpIntelNode / ThreatIntelNode / UrlhausNode / WhoisNode
+  if (
+    sourceIsVtRep &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsDomain ||
+      targetIsIpIntel ||
+      targetIsThreatIntel ||
+      targetIsUrlhaus ||
+      targetIsWhois)
+  ) {
+    const fromVtRepOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.VT_REP_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromVtRepOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsDomain
+        ? HANDLE_IDS.DOMAIN_IN
+        : targetIsIpIntel
+          ? HANDLE_IDS.IP_INTEL_IN
+          : targetIsThreatIntel
+            ? HANDLE_IDS.THREAT_INTEL_IN
+            : targetIsUrlhaus
+              ? HANDLE_IDS.URLHAUS_IN
+              : HANDLE_IDS.WHOIS_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromVtRepOut && toTargetPort;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

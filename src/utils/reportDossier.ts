@@ -692,6 +692,25 @@ function summarizeNodeForDossier(
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 'vtRep':
+      return {
+        ...base,
+        vector: 'Passive DNS & Reputation (VirusTotal)',
+        inputs: {
+          target: node.data.lastResult?.target || node.data.targetInput || null,
+          type: node.data.lastResult?.type || node.data.targetType,
+        },
+        results: node.data.lastResult
+          ? {
+              reputation: node.data.lastResult.reputation,
+              lastAnalysisStats: node.data.lastResult.lastAnalysisStats,
+              asOwner: node.data.lastResult.asOwner,
+              asn: node.data.lastResult.asn,
+              resolutions: node.data.lastResult.resolutions.slice(0, 10),
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
     default:
       return {
         ...base,

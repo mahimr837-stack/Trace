@@ -68,6 +68,7 @@ import type {
   S3NodeData,
   TwitterNodeData,
   UrlhausNodeData,
+  VtRepNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -279,6 +280,13 @@ import {
   sanitizeUrlhausQuery,
   type UrlhausQueryType,
 } from '../utils/urlhausIntel';
+import {
+  buildVtHistoryPrompt,
+  isValidVtIpv4,
+  runBackendVtReputation,
+  sanitizeVtTarget,
+  type VtTargetType,
+} from '../utils/vtReputation';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -644,6 +652,8 @@ interface CanvasState {
   analyzingTwitterBehaviorIds: Record<string, boolean>;
   checkingUrlhausIds: Record<string, boolean>;
   analyzingUrlhausThreatIds: Record<string, boolean>;
+  checkingVtRepIds: Record<string, boolean>;
+  analyzingVtHistoryIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -725,6 +735,7 @@ interface CanvasState {
   addS3Node: (position?: { x: number; y: number }) => void;
   addTwitterNode: (position?: { x: number; y: number }) => void;
   addUrlhausNode: (position?: { x: number; y: number }) => void;
+  addVtRepNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -796,6 +807,10 @@ interface CanvasState {
   updateUrlhausNodeData: (
     nodeId: string,
     patch: Partial<UrlhausNodeData>,
+  ) => void;
+  updateVtRepNodeData: (
+    nodeId: string,
+    patch: Partial<VtRepNodeData>,
   ) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
@@ -974,6 +989,12 @@ interface CanvasState {
   analyzeUrlhausThreatForNode: (
     urlhausNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runVtRepForNode: (
+    vtRepNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeVtHistoryForNode: (
+    vtRepNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -1064,6 +1085,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingTwitterBehaviorIds: {},
   checkingUrlhausIds: {},
   analyzingUrlhausThreatIds: {},
+  checkingVtRepIds: {},
+  analyzingVtHistoryIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -2606,11 +2629,132 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    let pendingVtRepPipeTargetId: string | null = null;
+    if (sourceNode && targetNode && targetNode.data.kind === 'vtRep') {
+      let pipedTarget: string | null = null;
+      let pipedType: VtTargetType | null = null;
+
+      if (sourceNode.data.kind === 'domain') {
+        const raw = (
+          sourceNode.data.lastCheckedDomain || sourceNode.data.domainInput
+        ).trim();
+        if (raw) {
+          pipedTarget = raw;
+          pipedType = 'domain';
+        }
+      } else if (sourceNode.data.kind === 'ipIntel') {
+        const raw = (
+          sourceNode.data.lastResult?.ip || sourceNode.data.ipInput
+        ).trim();
+        if (raw) {
+          pipedTarget = raw;
+          pipedType = 'ip';
+        }
+      } else if (sourceNode.data.kind === 'urlTrace') {
+        const rawUrl = (
+          sourceNode.data.lastResult?.finalUrl ||
+          sourceNode.data.lastResult?.originalUrl ||
+          sourceNode.data.urlInput
+        ).trim();
+        if (rawUrl) {
+          const host = extractDomainFromSearchUrl(rawUrl) || rawUrl;
+          pipedTarget = host;
+          pipedType = isValidVtIpv4(host) ? 'ip' : 'domain';
+        }
+      } else if (sourceNode.data.kind === 'text') {
+        const selectedDomain = sourceNode.data.selectedByCategory?.domains;
+        const firstDomain =
+          selectedDomain || sourceNode.data.extracted?.domains?.[0];
+        const selectedIp = sourceNode.data.selectedByCategory?.ips;
+        const firstIp = selectedIp || sourceNode.data.extracted?.ips?.[0];
+        const selectedUrl = sourceNode.data.selectedByCategory?.urls;
+        const firstUrl = selectedUrl || sourceNode.data.extracted?.urls?.[0];
+        if (firstDomain) {
+          pipedTarget = firstDomain;
+          pipedType = 'domain';
+        } else if (firstIp) {
+          pipedTarget = firstIp;
+          pipedType = 'ip';
+        } else if (firstUrl) {
+          const host = extractDomainFromSearchUrl(firstUrl);
+          if (host) {
+            pipedTarget = host;
+            pipedType = isValidVtIpv4(host) ? 'ip' : 'domain';
+          }
+        }
+      } else if (sourceNode.data.kind === 'whois') {
+        const raw = (
+          sourceNode.data.lastResult?.domain || sourceNode.data.domainInput
+        ).trim();
+        if (raw) {
+          pipedTarget = raw;
+          pipedType = 'domain';
+        }
+      } else if (sourceNode.data.kind === 'web') {
+        const rawUrl = (
+          sourceNode.data.lastResult?.url || sourceNode.data.urlInput
+        ).trim();
+        const host = rawUrl ? extractDomainFromSearchUrl(rawUrl) : null;
+        if (host) {
+          pipedTarget = host;
+          pipedType = isValidVtIpv4(host) ? 'ip' : 'domain';
+        }
+      } else if (sourceNode.data.kind === 'search') {
+        const firstUrl = sourceNode.data.results[0]?.url?.trim();
+        const host = firstUrl ? extractDomainFromSearchUrl(firstUrl) : null;
+        if (host) {
+          pipedTarget = host;
+          pipedType = isValidVtIpv4(host) ? 'ip' : 'domain';
+        }
+      } else if (sourceNode.data.kind === 'threatIntel') {
+        const raw = (
+          sourceNode.data.lastResult?.indicator ||
+          sourceNode.data.indicatorInput
+        ).trim();
+        if (raw) {
+          pipedTarget = raw;
+          pipedType = isValidVtIpv4(raw) ? 'ip' : 'domain';
+        }
+      } else if (sourceNode.data.kind === 'urlhaus') {
+        const raw = (
+          sourceNode.data.lastResult?.query || sourceNode.data.queryInput
+        ).trim();
+        const host = raw ? extractDomainFromSearchUrl(raw) || raw : null;
+        if (host) {
+          pipedTarget = host;
+          pipedType = isValidVtIpv4(host) ? 'ip' : 'domain';
+        }
+      }
+
+      if (pipedTarget && pipedType) {
+        const finalTarget = pipedTarget;
+        const finalType = pipedType;
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 'vtRep') {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              targetInput: finalTarget,
+              targetType: finalType,
+            } satisfies VtRepNodeData,
+          };
+        });
+        pendingVtRepPipeTargetId = targetNode.id;
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingVtRepPipeTargetId) {
+      void get().runVtRepForNode(pendingVtRepPipeTargetId);
+    }
 
     if (pendingUrlhausPipeTargetId) {
       void get().runUrlhausIntelForNode(pendingUrlhausPipeTargetId);
@@ -2891,6 +3035,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addUrlhausNode: (position) => {
     get().deployNode('urlhausNode', position);
+  },
+
+  addVtRepNode: (position) => {
+    get().deployNode('vtRepNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -3619,6 +3767,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies UrlhausNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateVtRepNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'vtRep') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies VtRepNodeData,
         };
       }),
     }));
@@ -7299,6 +7462,130 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingUrlhausThreatIds: {
           ...s.analyzingUrlhausThreatIds,
           [urlhausNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runVtRepForNode: async (vtRepNodeId) => {
+    const vtNode = get().nodes.find((n) => n.id === vtRepNodeId);
+    if (!vtNode || vtNode.data.kind !== 'vtRep') {
+      return { ok: false, error: 'VtRepNode not found.' };
+    }
+
+    const sanitized = sanitizeVtTarget(
+      vtNode.data.targetInput,
+      vtNode.data.targetType,
+    );
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      checkingVtRepIds: {
+        ...s.checkingVtRepIds,
+        [vtRepNodeId]: true,
+      },
+    }));
+
+    try {
+      const result = await runBackendVtReputation({
+        target: sanitized.target,
+        type: sanitized.type,
+      });
+      get().updateVtRepNodeData(vtRepNodeId, {
+        targetInput: result.target,
+        targetType: result.type,
+        lastResult: result,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'VirusTotal reputation lookup failed.',
+      };
+    } finally {
+      set((s) => ({
+        checkingVtRepIds: {
+          ...s.checkingVtRepIds,
+          [vtRepNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeVtHistoryForNode: async (vtRepNodeId) => {
+    const vtNode = get().nodes.find((n) => n.id === vtRepNodeId);
+    if (!vtNode || vtNode.data.kind !== 'vtRep') {
+      return { ok: false, error: 'VtRepNode not found.' };
+    }
+
+    if (!vtNode.data.lastResult) {
+      return {
+        ok: false,
+        error:
+          'Check VirusTotal reputation first before analyzing passive DNS history.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingVtHistoryIds: {
+        ...s.analyzingVtHistoryIds,
+        [vtRepNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildVtHistoryPrompt(vtNode.data.lastResult);
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a threat intelligence and passive DNS infrastructure analyst. Evaluate VirusTotal reputation scores, AV engine detections, AS ownership, and historical DNS resolutions for fast-flux, botnet/C2 patterns, or bulletproof hosting.',
+        promptText,
+        images: [],
+      });
+
+      get().updateVtRepNodeData(vtRepNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze passive DNS history.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingVtHistoryIds: {
+          ...s.analyzingVtHistoryIds,
+          [vtRepNodeId]: false,
         },
       }));
     }
