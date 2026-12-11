@@ -458,3 +458,135 @@ test('persists custom providers, parses /models responses, and routes Chat/Dork/
 
   mockStorage.clear();
 });
+
+test('persists global OSINT API keys (Shodan, VirusTotal, IntelX, GitHub) and forwards custom request headers', async () => {
+  const {
+    getGlobalGitHubToken,
+    getGlobalIntelXKey,
+    getGlobalShodanApiKey,
+    getGlobalVirusTotalKey,
+    GLOBAL_GITHUB_TOKEN_STORAGE_KEY,
+    GLOBAL_INTELX_KEY_STORAGE_KEY,
+    GLOBAL_VT_KEY_STORAGE_KEY,
+    saveCustomProviders,
+    saveGlobalOsintApiKeys,
+  } = await import('./globalSettings');
+  const { runBackendVtReputation } = await import('./vtReputation');
+  const { runBackendCodeRecon } = await import('./codeRecon');
+  const { runShodanSearch } = await import('./shodanOsint');
+
+  const mockStorage = createMemoryStorage();
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: mockStorage,
+    configurable: true,
+    writable: true,
+  });
+
+  // Defaults are empty strings
+  const empty = readGlobalSettings();
+  assert.equal(empty.shodanApiKey, '');
+  assert.equal(empty.virusTotalKey, '');
+  assert.equal(empty.intelXKey, '');
+  assert.equal(empty.githubToken, '');
+
+  // Save via saveGlobalSettings
+  saveGlobalSettings({
+    provider: 'openai',
+    apiKey: 'sk-test',
+    shodanApiKey: '  shodan-key-1  ',
+    virusTotalKey: '  vt-key-2  ',
+    intelXKey: '  intelx-key-3  ',
+    githubToken: '  ghp_token_4  ',
+  });
+
+  const loaded = readGlobalSettings();
+  assert.equal(loaded.shodanApiKey, 'shodan-key-1');
+  assert.equal(loaded.virusTotalKey, 'vt-key-2');
+  assert.equal(loaded.intelXKey, 'intelx-key-3');
+  assert.equal(loaded.githubToken, 'ghp_token_4');
+  assert.equal(getGlobalShodanApiKey(), 'shodan-key-1');
+  assert.equal(getGlobalVirusTotalKey(), 'vt-key-2');
+  assert.equal(getGlobalIntelXKey(), 'intelx-key-3');
+  assert.equal(getGlobalGitHubToken(), 'ghp_token_4');
+  assert.equal(mockStorage.getItem(GLOBAL_VT_KEY_STORAGE_KEY), 'vt-key-2');
+  assert.equal(mockStorage.getItem(GLOBAL_INTELX_KEY_STORAGE_KEY), 'intelx-key-3');
+  assert.equal(mockStorage.getItem(GLOBAL_GITHUB_TOKEN_STORAGE_KEY), 'ghp_token_4');
+
+  // Verify saveCustomProviders preserves and updates OSINT keys cleanly
+  saveCustomProviders({
+    customProviders: [],
+    activeCustomProviderId: null,
+    virusTotalKey: 'vt-key-updated',
+  });
+  assert.equal(readGlobalSettings().virusTotalKey, 'vt-key-updated');
+  assert.equal(readGlobalSettings().intelXKey, 'intelx-key-3');
+  assert.equal(readGlobalSettings().githubToken, 'ghp_token_4');
+
+  // Verify saveGlobalOsintApiKeys updates keys cleanly
+  saveGlobalOsintApiKeys({
+    shodanApiKey: 'shodan-hdr-key',
+    virusTotalKey: 'vt-hdr-key',
+    intelXKey: 'intelx-hdr-key',
+    githubToken: 'ghp-hdr-token',
+  });
+
+  // Verify frontend clients attach custom headers
+  let capturedVtHeaders: Record<string, string> = {};
+  await runBackendVtReputation({
+    target: 'example.com',
+    type: 'domain',
+    fetchImpl: (async (_url, init) => {
+      capturedVtHeaders = (init?.headers ?? {}) as Record<string, string>;
+      return new Response(
+        JSON.stringify({
+          target: 'example.com',
+          type: 'domain',
+          reputation: 0,
+          lastAnalysisStats: {
+            malicious: 0,
+            suspicious: 0,
+            harmless: 10,
+            undetected: 0,
+            timeout: 0,
+          },
+          asOwner: null,
+          asn: null,
+          country: null,
+          resolutions: [],
+          vtWebUrl: 'https://www.virustotal.com/gui/domain/example.com',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch,
+  });
+  assert.equal(capturedVtHeaders['x-vt-key'], 'vt-hdr-key');
+
+  let capturedGhHeaders: Record<string, string> = {};
+  await runBackendCodeRecon({
+    query: 'traceboard',
+    type: 'repo',
+    fetchImpl: (async (_url, init) => {
+      capturedGhHeaders = (init?.headers ?? {}) as Record<string, string>;
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch,
+  });
+  assert.equal(capturedGhHeaders['x-github-token'], 'ghp-hdr-token');
+
+  let capturedShodanHeaders: Record<string, string> = {};
+  await runShodanSearch({
+    query: '8.8.8.8',
+    fetchImpl: (async (_url, init) => {
+      capturedShodanHeaders = (init?.headers ?? {}) as Record<string, string>;
+      return new Response(
+        JSON.stringify({ query: '8.8.8.8', mode: 'host', total: 0, results: [] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch,
+  });
+  assert.equal(capturedShodanHeaders['x-shodan-key'], 'shodan-hdr-key');
+
+  mockStorage.clear();
+});

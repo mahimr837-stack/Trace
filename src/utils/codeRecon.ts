@@ -1,3 +1,5 @@
+import { readGlobalSettings } from './globalSettings';
+
 export type CodeReconType = 'user' | 'repo' | 'code';
 
 export interface GitHubUserResult {
@@ -382,12 +384,19 @@ export async function runBackendCodeRecon(params: {
   const fetchFn = params.fetchImpl ?? fetch;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
+  const { githubToken } = readGlobalSettings();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (githubToken) {
+    headers['x-github-token'] = githubToken;
+  }
 
   let res: Response;
   try {
     res = await fetchFn('/api/osint/code-recon', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         query: params.query.trim(),
         type: params.type,

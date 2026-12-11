@@ -1,3 +1,5 @@
+import { readGlobalSettings } from './globalSettings';
+
 export const VT_API_BASE = 'https://www.virustotal.com/api/v3';
 export const MAX_VT_RESOLUTIONS = 10;
 
@@ -474,12 +476,19 @@ export async function runBackendVtReputation(params: {
   const fetchFn = params.fetchImpl ?? fetch;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
+  const { virusTotalKey } = readGlobalSettings();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (virusTotalKey) {
+    headers['x-vt-key'] = virusTotalKey;
+  }
 
   let res: Response;
   try {
     res = await fetchFn('/api/osint/vt-reputation', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ target: params.target, type: params.type }),
       signal: controller.signal,
     });

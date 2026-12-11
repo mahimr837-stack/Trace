@@ -51,11 +51,21 @@ const EMPTY_FORM: ProviderFormState = {
   providerType: 'openai',
 };
 
+interface ApiKeysDraft {
+  shodanApiKey: string;
+  virusTotalKey: string;
+  intelXKey: string;
+  githubToken: string;
+}
+
+type SettingsTab = 'providers' | 'apiKeys';
+
 function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
   const setModelConfig = useCanvasStore((state) => state.setModelConfig);
   const setShodanApiKey = useCanvasStore((state) => state.setShodanApiKey);
 
   const initialGlobal = readGlobalSettings();
+  const [activeTab, setActiveTab] = useState<SettingsTab>('providers');
   const [providers, setProviders] = useState<CustomProviderConfig[]>(
     () => initialGlobal.customProviders,
   );
@@ -65,11 +75,19 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
       initialGlobal.customProviders[0]?.id ??
       null,
   );
-  const [shodanKeyDraft, setShodanKeyDraft] = useState<string>(
-    initialGlobal.shodanApiKey,
-  );
+  const [apiKeysDraft, setApiKeysDraft] = useState<ApiKeysDraft>({
+    shodanApiKey: initialGlobal.shodanApiKey,
+    virusTotalKey: initialGlobal.virusTotalKey,
+    intelXKey: initialGlobal.intelXKey,
+    githubToken: initialGlobal.githubToken,
+  });
   const [showFormApiKey, setShowFormApiKey] = useState(false);
-  const [showShodanKey, setShowShodanKey] = useState(false);
+  const [visibleKeys, setVisibleKeys] = useState<Record<keyof ApiKeysDraft, boolean>>({
+    shodanApiKey: false,
+    virusTotalKey: false,
+    intelXKey: false,
+    githubToken: false,
+  });
 
   const [isFormOpen, setIsFormOpen] = useState<boolean>(
     () => initialGlobal.customProviders.length === 0,
@@ -89,16 +107,30 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
     [activeProviderId, providers],
   );
 
+  const configuredKeyCount = useMemo(
+    () =>
+      [
+        apiKeysDraft.shodanApiKey,
+        apiKeysDraft.virusTotalKey,
+        apiKeysDraft.intelXKey,
+        apiKeysDraft.githubToken,
+      ].filter((k) => k.trim().length > 0).length,
+    [apiKeysDraft],
+  );
+
   const syncToStoreAndStorage = useCallback(
     (
       nextProviders: CustomProviderConfig[],
       nextActiveId: string | null,
-      nextShodanKey: string,
+      nextApiKeys: ApiKeysDraft,
     ) => {
       const saved = saveCustomProviders({
         customProviders: nextProviders,
         activeCustomProviderId: nextActiveId,
-        shodanApiKey: nextShodanKey,
+        shodanApiKey: nextApiKeys.shodanApiKey,
+        virusTotalKey: nextApiKeys.virusTotalKey,
+        intelXKey: nextApiKeys.intelXKey,
+        githubToken: nextApiKeys.githubToken,
       });
       setModelConfig({
         provider: saved.provider,
@@ -129,7 +161,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
             const next = prev.map((p) =>
               p.id === provider.id ? { ...p, model: firstModelId } : p,
             );
-            syncToStoreAndStorage(next, provider.id, shodanKeyDraft);
+            syncToStoreAndStorage(next, provider.id, apiKeysDraft);
             return next;
           });
         }
@@ -142,7 +174,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
         setIsFetchingModels(false);
       }
     },
-    [shodanKeyDraft, syncToStoreAndStorage],
+    [apiKeysDraft, syncToStoreAndStorage],
   );
 
   useEffect(() => {
@@ -181,6 +213,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
   }, [availableModels, searchQuery]);
 
   const handleOpenAddForm = () => {
+    setActiveTab('providers');
     setFormState(EMPTY_FORM);
     setFormError(null);
     setShowFormApiKey(false);
@@ -188,6 +221,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
   };
 
   const handleOpenEditForm = (provider: CustomProviderConfig) => {
+    setActiveTab('providers');
     setFormState({
       editingId: provider.id,
       name: provider.name,
@@ -248,7 +282,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
     setIsFormOpen(false);
     setFormState(EMPTY_FORM);
     setFormError(null);
-    syncToStoreAndStorage(nextProviders, nextActiveId, shodanKeyDraft);
+    syncToStoreAndStorage(nextProviders, nextActiveId, apiKeysDraft);
   };
 
   const handleDeleteProvider = (providerId: string) => {
@@ -262,14 +296,15 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
     if (nextProviders.length === 0) {
       setIsFormOpen(true);
     }
-    syncToStoreAndStorage(nextProviders, nextActiveId, shodanKeyDraft);
+    syncToStoreAndStorage(nextProviders, nextActiveId, apiKeysDraft);
   };
 
   const handleSelectProvider = (providerId: string) => {
+    setActiveTab('providers');
     setActiveProviderId(providerId);
     setIsFormOpen(false);
     setFormError(null);
-    syncToStoreAndStorage(providers, providerId, shodanKeyDraft);
+    syncToStoreAndStorage(providers, providerId, apiKeysDraft);
   };
 
   const handleSelectModel = (modelId: string) => {
@@ -278,11 +313,11 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
       p.id === activeProvider.id ? { ...p, model: modelId } : p,
     );
     setProviders(nextProviders);
-    syncToStoreAndStorage(nextProviders, activeProvider.id, shodanKeyDraft);
+    syncToStoreAndStorage(nextProviders, activeProvider.id, apiKeysDraft);
   };
 
   const handleSaveAndClose = () => {
-    syncToStoreAndStorage(providers, activeProviderId, shodanKeyDraft);
+    syncToStoreAndStorage(providers, activeProviderId, apiKeysDraft);
     onClose();
   };
 
@@ -570,49 +605,140 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
               )}
             </div>
 
-            {/* Compact Shodan Key Input */}
-            <div className="border-t border-gray-800 pt-3">
-              <label
-                htmlFor="global-shodan-key-input"
-                className="mb-1 block text-[11px] font-medium text-gray-400"
+            {/* API Keys Tab Selector (below Providers) */}
+            <div className="border-t border-gray-800 pt-3 space-y-1.5">
+              <span className="block text-[10px] font-medium tracking-wide text-gray-500 uppercase">
+                OSINT Credentials
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveTab('apiKeys')}
+                data-testid="settings-tab-api-keys"
+                className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors cursor-pointer ${
+                  activeTab === 'apiKeys'
+                    ? 'border-gray-600 bg-gray-800/90 text-gray-100'
+                    : 'border-gray-800 bg-gray-900/60 text-gray-300 hover:border-gray-700 hover:bg-gray-900'
+                }`}
               >
-                Shodan API Key (Optional)
-              </label>
-              <div className="relative flex items-center">
-                <KeyRound className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-gray-500" />
-                <input
-                  id="global-shodan-key-input"
-                  data-testid="global-shodan-key-input"
-                  type={showShodanKey ? 'text' : 'password'}
-                  value={shodanKeyDraft}
-                  onChange={(e) => setShodanKeyDraft(e.target.value)}
-                  placeholder="SHODAN_API_KEY"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="w-full rounded-md border border-gray-800 bg-gray-900 py-1.5 pl-8 pr-8 font-mono text-xs text-gray-200 placeholder:text-gray-600 focus:border-gray-600 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowShodanKey((prev) => !prev)}
-                  aria-label={
-                    showShodanKey
-                      ? 'Hide Shodan API key'
-                      : 'Show Shodan API key'
-                  }
-                  className="absolute right-1.5 rounded p-1 text-gray-500 hover:text-gray-300 cursor-pointer"
-                >
-                  {showShodanKey ? (
-                    <EyeOff className="h-3.5 w-3.5" />
-                  ) : (
-                    <Eye className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              </div>
+                <span className="inline-flex items-center gap-2">
+                  <KeyRound className="h-3.5 w-3.5 text-gray-400" />
+                  <span>API Keys</span>
+                </span>
+                <span className="rounded border border-gray-700 bg-gray-950 px-1.5 py-0.5 font-mono text-[10px] text-gray-400">
+                  {configuredKeyCount}/4
+                </span>
+              </button>
             </div>
           </div>
 
-          {/* Right Pane: Searchable Model Selection */}
+          {/* Right Pane: API Keys OR Searchable Model Selection */}
           <div className="flex min-h-[320px] flex-col gap-3 p-4 md:col-span-7">
+            {activeTab === 'apiKeys' ? (
+              <div data-testid="api-keys-panel" className="space-y-4">
+                <div className="space-y-1">
+                  <span className="block text-xs font-medium tracking-wide text-gray-400 uppercase">
+                    API Keys
+                  </span>
+                  <p className="text-[11px] text-gray-500">
+                    Stored locally in your browser and sent directly in request
+                    headers. Overrides server <code className="font-mono text-gray-400">.env</code> keys when set.
+                  </p>
+                </div>
+
+                <div className="space-y-3">
+                  {(
+                    [
+                      {
+                        field: 'shodanApiKey',
+                        id: 'global-shodan-key-input',
+                        testId: 'global-shodan-key-input',
+                        label: 'Shodan API Key',
+                        placeholder: 'SHODAN_API_KEY',
+                        hint: 'Used by Shodan Intel Node (header: x-shodan-key)',
+                      },
+                      {
+                        field: 'virusTotalKey',
+                        id: 'global-vt-key-input',
+                        testId: 'global-vt-key-input',
+                        label: 'VirusTotal API Key',
+                        placeholder: 'VIRUSTOTAL_API_KEY',
+                        hint: 'Used by VT Passive DNS & Reputation Node (header: x-vt-key)',
+                      },
+                      {
+                        field: 'intelXKey',
+                        id: 'global-intelx-key-input',
+                        testId: 'global-intelx-key-input',
+                        label: 'IntelX API Key',
+                        placeholder: 'INTELX_API_KEY',
+                        hint: 'Used for Intelligence X lookups (header: x-intelx-key)',
+                      },
+                      {
+                        field: 'githubToken',
+                        id: 'global-github-token-input',
+                        testId: 'global-github-token-input',
+                        label: 'GitHub Token',
+                        placeholder: 'ghp_... (GITHUB_TOKEN)',
+                        hint: 'Used by Code Recon Node for code search & higher rate limits (header: x-github-token)',
+                      },
+                    ] as const
+                  ).map((item) => {
+                    const isVisible = visibleKeys[item.field];
+                    return (
+                      <div key={item.field} className="space-y-1">
+                        <label
+                          htmlFor={item.id}
+                          className="block text-[11px] font-medium text-gray-300"
+                        >
+                          {item.label}
+                        </label>
+                        <div className="relative flex items-center">
+                          <KeyRound className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-gray-500" />
+                          <input
+                            id={item.id}
+                            data-testid={item.testId}
+                            type={isVisible ? 'text' : 'password'}
+                            value={apiKeysDraft[item.field]}
+                            onChange={(e) =>
+                              setApiKeysDraft((prev) => ({
+                                ...prev,
+                                [item.field]: e.target.value,
+                              }))
+                            }
+                            placeholder={item.placeholder}
+                            autoComplete="off"
+                            spellCheck={false}
+                            className="w-full rounded-md border border-gray-800 bg-gray-900 py-1.5 pl-8 pr-8 font-mono text-xs text-gray-100 placeholder:text-gray-600 focus:border-gray-600 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVisibleKeys((prev) => ({
+                                ...prev,
+                                [item.field]: !prev[item.field],
+                              }))
+                            }
+                            aria-label={
+                              isVisible
+                                ? `Hide ${item.label}`
+                                : `Show ${item.label}`
+                            }
+                            className="absolute right-1.5 rounded p-1 text-gray-500 hover:text-gray-300 cursor-pointer"
+                          >
+                            {isVisible ? (
+                              <EyeOff className="h-3.5 w-3.5" />
+                            ) : (
+                              <Eye className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
+                        <p className="text-[10px] text-gray-500">{item.hint}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <>
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <span className="block text-xs font-medium tracking-wide text-gray-400 uppercase">
@@ -765,6 +891,8 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                     {NON_VISION_MODEL_WARNING}
                   </p>
                 )}
+              </>
+            )}
               </>
             )}
           </div>

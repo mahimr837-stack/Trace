@@ -1,6 +1,6 @@
 import {
-  getGlobalShodanApiKey,
   MISSING_SHODAN_KEY_MESSAGE,
+  readGlobalSettings,
 } from './globalSettings';
 
 export const SHODAN_API_BASE = 'https://api.shodan.io';
@@ -218,7 +218,7 @@ export async function runShodanSearch(params: {
     throw new Error('Enter an IP address or Shodan search query first.');
   }
 
-  const apiKey = params.apiKey?.trim() || getGlobalShodanApiKey();
+  const apiKey = params.apiKey?.trim() || readGlobalSettings().shodanApiKey.trim();
   if (!apiKey) {
     throw new Error(MISSING_SHODAN_KEY_MESSAGE);
   }
@@ -231,7 +231,10 @@ export async function runShodanSearch(params: {
   try {
     response = await fetchFn(SERVER_SHODAN_ENDPOINT, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-shodan-key': apiKey,
+      },
       body: JSON.stringify({ query, apiKey }),
       signal: controller.signal,
     });

@@ -10,6 +10,9 @@ export const GLOBAL_PROVIDER_STORAGE_KEY = 'traceboard_provider';
 export const GLOBAL_API_KEY_STORAGE_KEY = 'traceboard_api_key';
 export const GLOBAL_MODEL_STORAGE_KEY = 'traceboard_model';
 export const GLOBAL_SHODAN_KEY_STORAGE_KEY = 'traceboard_shodan_api_key';
+export const GLOBAL_VT_KEY_STORAGE_KEY = 'traceboard_virustotal_api_key';
+export const GLOBAL_INTELX_KEY_STORAGE_KEY = 'traceboard_intelx_api_key';
+export const GLOBAL_GITHUB_TOKEN_STORAGE_KEY = 'traceboard_github_token';
 export const GLOBAL_CUSTOM_PROVIDERS_STORAGE_KEY = 'traceboard_custom_providers';
 export const GLOBAL_ACTIVE_CUSTOM_PROVIDER_ID_KEY =
   'traceboard_active_custom_provider_id';
@@ -73,10 +76,15 @@ export interface GlobalSettingsState {
   baseUrl: string;
   providerType: CustomProviderType;
   shodanApiKey: string;
+  virusTotalKey: string;
+  intelXKey: string;
+  githubToken: string;
   providerConfigs: Record<LlmProviderId, ProviderConfigEntry>;
   customProviders: CustomProviderConfig[];
   activeCustomProviderId: string | null;
 }
+
+export type GlobalSettings = GlobalSettingsState;
 
 function isValidProviderId(value: unknown): value is LlmProviderId {
   return (
@@ -182,6 +190,9 @@ export function readGlobalSettings(): GlobalSettingsState {
       baseUrl: '',
       providerType: 'openai',
       shodanApiKey: '',
+      virusTotalKey: '',
+      intelXKey: '',
+      githubToken: '',
       providerConfigs,
       customProviders: [],
       activeCustomProviderId: null,
@@ -194,6 +205,9 @@ export function readGlobalSettings(): GlobalSettingsState {
   let activeBaseUrl = '';
   let activeProviderType: CustomProviderType = 'openai';
   let shodanApiKey = '';
+  let virusTotalKey = '';
+  let intelXKey = '';
+  let githubToken = '';
   let customProviders: CustomProviderConfig[] = [];
   let activeCustomProviderId: string | null = null;
 
@@ -207,6 +221,15 @@ export function readGlobalSettings(): GlobalSettingsState {
         }
         if (typeof parsed.shodanApiKey === 'string') {
           shodanApiKey = parsed.shodanApiKey.trim();
+        }
+        if (typeof parsed.virusTotalKey === 'string') {
+          virusTotalKey = parsed.virusTotalKey.trim();
+        }
+        if (typeof parsed.intelXKey === 'string') {
+          intelXKey = parsed.intelXKey.trim();
+        }
+        if (typeof parsed.githubToken === 'string') {
+          githubToken = parsed.githubToken.trim();
         }
         if (Array.isArray(parsed.customProviders)) {
           customProviders = parsed.customProviders
@@ -318,6 +341,30 @@ export function readGlobalSettings(): GlobalSettingsState {
     ) {
       shodanApiKey = directShodanKey.trim();
     }
+    const directVtKey = storage.getItem(GLOBAL_VT_KEY_STORAGE_KEY);
+    if (
+      typeof directVtKey === 'string' &&
+      directVtKey.trim() &&
+      !virusTotalKey
+    ) {
+      virusTotalKey = directVtKey.trim();
+    }
+    const directIntelXKey = storage.getItem(GLOBAL_INTELX_KEY_STORAGE_KEY);
+    if (
+      typeof directIntelXKey === 'string' &&
+      directIntelXKey.trim() &&
+      !intelXKey
+    ) {
+      intelXKey = directIntelXKey.trim();
+    }
+    const directGithubToken = storage.getItem(GLOBAL_GITHUB_TOKEN_STORAGE_KEY);
+    if (
+      typeof directGithubToken === 'string' &&
+      directGithubToken.trim() &&
+      !githubToken
+    ) {
+      githubToken = directGithubToken.trim();
+    }
   } catch {
     // Fallback to defaults if JSON in localStorage is corrupted
   }
@@ -343,6 +390,9 @@ export function readGlobalSettings(): GlobalSettingsState {
     baseUrl: activeBaseUrl,
     providerType: activeProviderType,
     shodanApiKey,
+    virusTotalKey,
+    intelXKey,
+    githubToken,
     providerConfigs,
     customProviders,
     activeCustomProviderId,
@@ -358,6 +408,9 @@ function persistGlobalSettingsState(nextState: GlobalSettingsState): void {
     storage.setItem(GLOBAL_API_KEY_STORAGE_KEY, nextState.apiKey);
     storage.setItem(GLOBAL_MODEL_STORAGE_KEY, nextState.model);
     storage.setItem(GLOBAL_SHODAN_KEY_STORAGE_KEY, nextState.shodanApiKey);
+    storage.setItem(GLOBAL_VT_KEY_STORAGE_KEY, nextState.virusTotalKey);
+    storage.setItem(GLOBAL_INTELX_KEY_STORAGE_KEY, nextState.intelXKey);
+    storage.setItem(GLOBAL_GITHUB_TOKEN_STORAGE_KEY, nextState.githubToken);
     storage.setItem(
       GLOBAL_CUSTOM_PROVIDERS_STORAGE_KEY,
       JSON.stringify(nextState.customProviders),
@@ -382,6 +435,9 @@ export function saveCustomProviders(input: {
   customProviders: CustomProviderConfig[];
   activeCustomProviderId: string | null;
   shodanApiKey?: string;
+  virusTotalKey?: string;
+  intelXKey?: string;
+  githubToken?: string;
 }): GlobalSettingsState {
   const current = readGlobalSettings();
   const sanitizedProviders = input.customProviders
@@ -399,6 +455,18 @@ export function saveCustomProviders(input: {
     typeof input.shodanApiKey === 'string'
       ? input.shodanApiKey.trim()
       : current.shodanApiKey;
+  const virusTotalKey =
+    typeof input.virusTotalKey === 'string'
+      ? input.virusTotalKey.trim()
+      : current.virusTotalKey;
+  const intelXKey =
+    typeof input.intelXKey === 'string'
+      ? input.intelXKey.trim()
+      : current.intelXKey;
+  const githubToken =
+    typeof input.githubToken === 'string'
+      ? input.githubToken.trim()
+      : current.githubToken;
 
   const nextProvider = activeCustom
     ? inferLegacyProviderIdFromCustom(activeCustom)
@@ -431,6 +499,9 @@ export function saveCustomProviders(input: {
     baseUrl: nextBaseUrl,
     providerType: nextProviderType,
     shodanApiKey,
+    virusTotalKey,
+    intelXKey,
+    githubToken,
     providerConfigs: nextProviderConfigs,
     customProviders: sanitizedProviders,
     activeCustomProviderId: activeCustom ? activeCustom.id : null,
@@ -441,7 +512,7 @@ export function saveCustomProviders(input: {
 }
 
 /**
- * Saves the selected AI provider, API key, model, and optional Shodan API key globally to localStorage.
+ * Saves the selected AI provider, API key, model, and OSINT API keys globally to localStorage.
  */
 export function saveGlobalSettings(input: {
   provider: LlmProviderId;
@@ -450,6 +521,9 @@ export function saveGlobalSettings(input: {
   baseUrl?: string;
   providerType?: CustomProviderType;
   shodanApiKey?: string;
+  virusTotalKey?: string;
+  intelXKey?: string;
+  githubToken?: string;
   providerConfigs?: Partial<Record<LlmProviderId, ProviderConfigEntry>>;
   customProviders?: CustomProviderConfig[];
   activeCustomProviderId?: string | null;
@@ -468,6 +542,18 @@ export function saveGlobalSettings(input: {
     typeof input.shodanApiKey === 'string'
       ? input.shodanApiKey.trim()
       : current.shodanApiKey;
+  const virusTotalKey =
+    typeof input.virusTotalKey === 'string'
+      ? input.virusTotalKey.trim()
+      : current.virusTotalKey;
+  const intelXKey =
+    typeof input.intelXKey === 'string'
+      ? input.intelXKey.trim()
+      : current.intelXKey;
+  const githubToken =
+    typeof input.githubToken === 'string'
+      ? input.githubToken.trim()
+      : current.githubToken;
 
   const customProviders = Array.isArray(input.customProviders)
     ? input.customProviders
@@ -512,6 +598,9 @@ export function saveGlobalSettings(input: {
     baseUrl,
     providerType,
     shodanApiKey,
+    virusTotalKey,
+    intelXKey,
+    githubToken,
     providerConfigs: nextProviderConfigs,
     customProviders,
     activeCustomProviderId,
@@ -553,10 +642,27 @@ export function getGlobalShodanApiKey(): string {
   return readGlobalSettings().shodanApiKey.trim();
 }
 
+export function getGlobalVirusTotalKey(): string {
+  return readGlobalSettings().virusTotalKey.trim();
+}
+
+export function getGlobalIntelXKey(): string {
+  return readGlobalSettings().intelXKey.trim();
+}
+
+export function getGlobalGitHubToken(): string {
+  return readGlobalSettings().githubToken.trim();
+}
+
 /**
- * Persists only the Shodan API key globally to localStorage without altering LLM provider settings.
+ * Persists OSINT API keys globally to localStorage without altering LLM provider settings.
  */
-export function saveGlobalShodanApiKey(shodanApiKey: string): GlobalSettingsState {
+export function saveGlobalOsintApiKeys(keys: {
+  shodanApiKey?: string;
+  virusTotalKey?: string;
+  intelXKey?: string;
+  githubToken?: string;
+}): GlobalSettingsState {
   const current = readGlobalSettings();
   return saveGlobalSettings({
     provider: current.provider,
@@ -564,9 +670,31 @@ export function saveGlobalShodanApiKey(shodanApiKey: string): GlobalSettingsStat
     model: current.model,
     baseUrl: current.baseUrl,
     providerType: current.providerType,
-    shodanApiKey: shodanApiKey.trim(),
+    shodanApiKey:
+      keys.shodanApiKey !== undefined
+        ? keys.shodanApiKey.trim()
+        : current.shodanApiKey,
+    virusTotalKey:
+      keys.virusTotalKey !== undefined
+        ? keys.virusTotalKey.trim()
+        : current.virusTotalKey,
+    intelXKey:
+      keys.intelXKey !== undefined
+        ? keys.intelXKey.trim()
+        : current.intelXKey,
+    githubToken:
+      keys.githubToken !== undefined
+        ? keys.githubToken.trim()
+        : current.githubToken,
     providerConfigs: current.providerConfigs,
     customProviders: current.customProviders,
     activeCustomProviderId: current.activeCustomProviderId,
   });
+}
+
+/**
+ * Persists only the Shodan API key globally to localStorage without altering LLM provider settings.
+ */
+export function saveGlobalShodanApiKey(shodanApiKey: string): GlobalSettingsState {
+  return saveGlobalOsintApiKeys({ shodanApiKey });
 }

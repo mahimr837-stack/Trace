@@ -470,6 +470,41 @@ function resolveEffectiveApiKey(
   return readServerEnvKey(envVarName);
 }
 
+function extractCustomHeaderKey(
+  req: Request,
+  headerNames: string | string[],
+): string | undefined {
+  const names = Array.isArray(headerNames) ? headerNames : [headerNames];
+  for (const name of names) {
+    const raw = req.headers[name.toLowerCase()];
+    const candidate = Array.isArray(raw) ? raw[0] : raw;
+    const cleaned = sanitizeClientApiKey(candidate);
+    if (cleaned) return cleaned;
+  }
+  return undefined;
+}
+
+function resolveApiKeyFromHeaderOrEnv(
+  req: Request,
+  headerNames: string | string[],
+  envVarName: string,
+  bodyFallback?: unknown,
+): { key: string; source: 'request' | 'env' | 'none' } {
+  const fromHeader = extractCustomHeaderKey(req, headerNames);
+  if (fromHeader) return { key: fromHeader, source: 'request' };
+
+  const fromBody = sanitizeClientApiKey(bodyFallback);
+  if (fromBody) return { key: fromBody, source: 'request' };
+
+  const fromGeneric = extractRequestApiKey(req);
+  if (fromGeneric) return { key: fromGeneric, source: 'request' };
+
+  const fromEnv = readServerEnvKey(envVarName);
+  if (fromEnv) return { key: fromEnv, source: 'env' };
+
+  return { key: '', source: 'none' };
+}
+
 function getKeySourceLabel(
   requestApiKey: string | undefined,
   envVarName: string,
@@ -1635,16 +1670,21 @@ export async function startServer() {
       return;
     }
 
-    const requestShodanKey = extractRequestApiKey(req, body.apiKey);
-    const shodanKey = resolveEffectiveApiKey(requestShodanKey, 'SHODAN_API_KEY');
+    const { key: shodanKey, source: keySource } = resolveApiKeyFromHeaderOrEnv(
+      req,
+      ['x-shodan-key', 'x-shodan-api-key'],
+      'SHODAN_API_KEY',
+      body.apiKey,
+    );
     console.log(
-      `[api] POST /api/osint/shodan received (query=${query}, keySource=${getKeySourceLabel(requestShodanKey, 'SHODAN_API_KEY')})`,
+      `[api] POST /api/osint/shodan received (query=${query}, keySource=${keySource})`,
     );
 
     if (!shodanKey) {
-      res.status(403).json({
+      res.status(400).json({
         error:
-          'Please set your Shodan API key in the Dashboard Settings (or in the Shodan node).',
+          'Please set your Shodan API key in Global Settings → API Keys (or SHODAN_API_KEY in .env).',
+        code: 'MISSING_SHODAN_API_KEY',
       });
       return;
     }
@@ -2278,15 +2318,21 @@ export async function startServer() {
       return;
     }
 
+    const { key: githubToken, source: githubKeySource } =
+      resolveApiKeyFromHeaderOrEnv(
+        req,
+        ['x-github-token', 'x-github-key'],
+        'GITHUB_TOKEN',
+      );
     console.log(
-      `[api] POST /api/osint/code-recon received (type=${sanitized.type}, query=${sanitized.query})`,
+      `[api] POST /api/osint/code-recon received (type=${sanitized.type}, query=${sanitized.query}, keySource=${githubKeySource})`,
     );
 
     try {
       const results = await runGitHubCodeRecon({
         query: sanitized.query,
         type: sanitized.type,
-        token: process.env.GITHUB_TOKEN,
+        token: githubToken || undefined,
         timeoutMs: 10_000,
       });
       console.log(
@@ -2988,18 +3034,22 @@ export async function startServer() {
       return;
     }
 
-    const vtApiKey = process.env.VIRUSTOTAL_API_KEY?.trim() || '';
+    const { key: vtApiKey, source: vtKeySource } = resolveApiKeyFromHeaderOrEnv(
+      req,
+      ['x-vt-key', 'x-virustotal-key'],
+      'VIRUSTOTAL_API_KEY',
+    );
     if (!vtApiKey) {
       res.status(400).json({
         error:
-          'VIRUSTOTAL_API_KEY is not configured. Add VIRUSTOTAL_API_KEY to your .env file.',
+          'VIRUSTOTAL_API_KEY is not configured. Set it in Global Settings → API Keys or add VIRUSTOTAL_API_KEY to .env.',
         code: 'MISSING_VT_API_KEY',
       });
       return;
     }
 
     console.log(
-      `[api] POST /api/osint/vt-reputation received (type=${sanitized.type}, target=${sanitized.target})`,
+      `[api] POST /api/osint/vt-reputation received (type=${sanitized.type}, target=${sanitized.target}, keySource=${vtKeySource})`,
     );
 
     try {
