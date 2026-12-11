@@ -64,6 +64,7 @@ import type {
   PasteNodeData,
   FaviconNodeData,
   TakeoverNodeData,
+  CveNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -254,6 +255,11 @@ import {
   runBackendTakeoverCheck,
   sanitizeSubdomainInput,
 } from '../utils/takeoverCheck';
+import {
+  buildCveRiskPrompt,
+  runBackendCveSearch,
+  sanitizeCveQuery,
+} from '../utils/cveSearch';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -611,6 +617,8 @@ interface CanvasState {
   hashingFaviconIds: Record<string, boolean>;
   checkingTakeoverIds: Record<string, boolean>;
   analyzingTakeoverImpactIds: Record<string, boolean>;
+  searchingCveIds: Record<string, boolean>;
+  analyzingCveIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -688,6 +696,7 @@ interface CanvasState {
   addPasteNode: (position?: { x: number; y: number }) => void;
   addFaviconNode: (position?: { x: number; y: number }) => void;
   addTakeoverNode: (position?: { x: number; y: number }) => void;
+  addCveNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -750,6 +759,7 @@ interface CanvasState {
     nodeId: string,
     patch: Partial<TakeoverNodeData>,
   ) => void;
+  updateCveNodeData: (nodeId: string, patch: Partial<CveNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -903,6 +913,12 @@ interface CanvasState {
   analyzeTakeoverImpactForNode: (
     takeoverNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runCveSearchForNode: (
+    cveNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeCveRiskForNode: (
+    cveNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -985,6 +1001,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   hashingFaviconIds: {},
   checkingTakeoverIds: {},
   analyzingTakeoverImpactIds: {},
+  searchingCveIds: {},
+  analyzingCveIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -2276,11 +2294,62 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    let pendingCvePipeTargetId: string | null = null;
+    if (sourceNode && targetNode && targetNode.data.kind === 'cve') {
+      let pipedQuery: string | null = null;
+
+      if (sourceNode.data.kind === 'web' && sourceNode.data.lastResult) {
+        const headers = sourceNode.data.lastResult.headers ?? {};
+        const serverHeader = headers['server'] || headers['Server'] || '';
+        const poweredBy =
+          headers['x-powered-by'] || headers['X-Powered-By'] || '';
+        const firstTech = sourceNode.data.lastResult.technologies[0]?.name || '';
+        const rawCandidate =
+          (serverHeader.includes('/') ? serverHeader : '') ||
+          (poweredBy.includes('/') ? poweredBy : '') ||
+          firstTech ||
+          serverHeader ||
+          poweredBy;
+        if (rawCandidate.trim()) {
+          pipedQuery = rawCandidate.trim().replace(/\//g, ' ').slice(0, 120);
+        }
+      } else if (sourceNode.data.kind === 'shodan') {
+        const firstHost = sourceNode.data.results[0];
+        const firstProduct = firstHost?.product?.trim() || '';
+        pipedQuery =
+          firstProduct ||
+          sourceNode.data.lastQuery?.trim() ||
+          sourceNode.data.queryInput.trim() ||
+          null;
+      }
+
+      if (pipedQuery) {
+        const finalQuery = pipedQuery;
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 'cve') {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              queryInput: finalQuery,
+            } satisfies CveNodeData,
+          };
+        });
+        pendingCvePipeTargetId = targetNode.id;
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingCvePipeTargetId) {
+      void get().runCveSearchForNode(pendingCvePipeTargetId);
+    }
 
     if (pendingTakeoverPipeTargetId) {
       void get().runTakeoverCheckForNode(pendingTakeoverPipeTargetId);
@@ -2529,6 +2598,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addTakeoverNode: (position) => {
     get().deployNode('takeoverNode', position);
+  },
+
+  addCveNode: (position) => {
+    get().deployNode('cveNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -3197,6 +3270,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies TakeoverNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateCveNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'cve') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies CveNodeData,
         };
       }),
     }));
@@ -6397,6 +6485,127 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingTakeoverImpactIds: {
           ...s.analyzingTakeoverImpactIds,
           [takeoverNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runCveSearchForNode: async (cveNodeId) => {
+    const cveNode = get().nodes.find((n) => n.id === cveNodeId);
+    if (!cveNode || cveNode.data.kind !== 'cve') {
+      return { ok: false, error: 'CveNode not found.' };
+    }
+
+    const sanitized = sanitizeCveQuery(cveNode.data.queryInput);
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      searchingCveIds: {
+        ...s.searchingCveIds,
+        [cveNodeId]: true,
+      },
+    }));
+
+    try {
+      const results = await runBackendCveSearch({ query: sanitized.query });
+      get().updateCveNodeData(cveNodeId, {
+        queryInput: sanitized.query,
+        lastCheckedQuery: sanitized.query,
+        hasSearched: true,
+        results,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'NIST NVD CVE search failed.',
+      };
+    } finally {
+      set((s) => ({
+        searchingCveIds: {
+          ...s.searchingCveIds,
+          [cveNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeCveRiskForNode: async (cveNodeId) => {
+    const cveNode = get().nodes.find((n) => n.id === cveNodeId);
+    if (!cveNode || cveNode.data.kind !== 'cve') {
+      return { ok: false, error: 'CveNode not found.' };
+    }
+
+    if (cveNode.data.results.length === 0) {
+      return {
+        ok: false,
+        error: 'Search for CVEs first before analyzing vulnerabilities.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingCveIds: {
+        ...s.analyzingCveIds,
+        [cveNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildCveRiskPrompt({
+        query: cveNode.data.lastCheckedQuery || cveNode.data.queryInput,
+        cves: cveNode.data.results,
+      });
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a defensive vulnerability intelligence and security risk analyst. Assess CVE severity, remote exploitability, known-exploited status, and prioritized remediation/patching guidance objectively.',
+        promptText,
+        images: [],
+      });
+
+      get().updateCveNodeData(cveNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze vulnerability risk.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingCveIds: {
+          ...s.analyzingCveIds,
+          [cveNodeId]: false,
         },
       }));
     }

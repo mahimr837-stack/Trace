@@ -62,6 +62,15 @@ export function ShodanNode({ id, data, selected }: NodeProps<ShodanNodeData>) {
         className="!h-3.5 !w-3.5 !border-2 !border-white !bg-[#ff4d4d] !shadow-xs"
       />
 
+      {/* Right Output Handle for downstream CVE / Intel pivoting */}
+      <Handle
+        type="source"
+        position={Position.Right}
+        id={HANDLE_IDS.SHODAN_OUT}
+        aria-label={`Intel output from ${data.title}`}
+        className="!h-3.5 !w-3.5 !border-2 !border-white !bg-[#ff4d4d] !shadow-xs"
+      />
+
       {/* Header */}
       <div className="border-b border-neutral-100 px-3.5 py-2.5">
         <div className="flex items-center justify-between gap-2">

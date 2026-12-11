@@ -46,6 +46,7 @@ import type {
   PasteNodeData,
   FaviconNodeData,
   TakeoverNodeData,
+  CveNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -97,6 +98,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'pasteNode',
   'faviconNode',
   'takeoverNode',
+  'cveNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -891,6 +893,25 @@ export function createOsintNode(params: {
         } satisfies TakeoverNodeData,
       };
     }
+    case 'cveNode': {
+      const count = existingNodes.filter((n) => n.type === 'cveNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `cve-${index}`,
+        type: 'cveNode',
+        position: explicitPosition ?? { x: 840, y: 600 + offset },
+        data: {
+          kind: 'cve',
+          title: `CVE Search ${index}`,
+          queryInput: '',
+          lastCheckedQuery: null,
+          hasSearched: false,
+          results: [],
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies CveNodeData,
+      };
+    }
   }
 }
 
@@ -922,6 +943,7 @@ export const HANDLE_IDS = {
   SUSPECT_IN: 'suspect-in',
   SUSPECT_OUT: 'suspect-out',
   SHODAN_IN: 'shodan-in',
+  SHODAN_OUT: 'shodan-out',
   ARCHIVE_IN: 'archive-in',
   ARCHIVE_OUT: 'archive-out',
   IDENTITY_IN: 'identity-in',
@@ -965,6 +987,8 @@ export const HANDLE_IDS = {
   FAVICON_OUT: 'favicon-out',
   TAKEOVER_IN: 'takeover-in',
   TAKEOVER_OUT: 'takeover-out',
+  CVE_IN: 'cve-in',
+  CVE_OUT: 'cve-out',
 } as const;
 
 /**
@@ -1187,6 +1211,7 @@ export function isValidOsintConnection(
   const sourceIsSuspect = sourceNode.type === 'suspectNode';
   const targetIsSuspect = targetNode.type === 'suspectNode';
   const targetIsShodan = targetNode.type === 'shodanNode';
+  const sourceIsShodan = sourceNode.type === 'shodanNode';
   const sourceIsArchive = sourceNode.type === 'archiveNode';
   const targetIsArchive = targetNode.type === 'archiveNode';
   const sourceIsIdentity = sourceNode.type === 'identityNode';
@@ -1229,6 +1254,8 @@ export function isValidOsintConnection(
   const targetIsFavicon = targetNode.type === 'faviconNode';
   const sourceIsTakeover = sourceNode.type === 'takeoverNode';
   const targetIsTakeover = targetNode.type === 'takeoverNode';
+  const sourceIsCve = sourceNode.type === 'cveNode';
+  const targetIsCve = targetNode.type === 'cveNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -2672,6 +2699,43 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromTakeoverOut && toTargetPort;
+  }
+
+  // WebNode / ShodanNode / CodeNode / TextNode -> CveNode (CVE_IN)
+  if (
+    (sourceIsWeb || sourceIsShodan || sourceIsCode || sourceIsText) &&
+    targetIsCve
+  ) {
+    const expectedOut = sourceIsWeb
+      ? HANDLE_IDS.WEB_OUT
+      : sourceIsShodan
+        ? HANDLE_IDS.SHODAN_OUT
+        : sourceIsCode
+          ? HANDLE_IDS.CODE_OUT
+          : HANDLE_IDS.TEXT_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toCveIn =
+      !connection.targetHandle || connection.targetHandle === HANDLE_IDS.CVE_IN;
+    return fromSourceOut && toCveIn;
+  }
+
+  // CveNode (CVE_OUT) -> ChatNode / ResultNode
+  if (sourceIsCve && (targetIsChat || targetIsResult)) {
+    const fromCveOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.CVE_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromCveOut && toChatPort;
+    }
+    const toResultIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.RESULT_IN;
+    return fromCveOut && toResultIn;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

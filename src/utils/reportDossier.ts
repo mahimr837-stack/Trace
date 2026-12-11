@@ -618,6 +618,24 @@ function summarizeNodeForDossier(
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 'cve':
+      return {
+        ...base,
+        vector: 'Vulnerability Intelligence (NIST NVD)',
+        inputs: {
+          query: node.data.lastCheckedQuery || node.data.queryInput || null,
+        },
+        results: {
+          cveCount: node.data.results.length,
+          cves: node.data.results.slice(0, 5).map((c) => ({
+            id: c.id,
+            baseScore: c.baseScore,
+            baseSeverity: c.baseSeverity,
+            description: c.description.slice(0, 300),
+          })),
+        },
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
     default:
       return {
         ...base,

@@ -162,6 +162,12 @@ import {
   sanitizeSubdomainInput,
   TakeoverCheckError,
 } from './src/utils/takeoverCheck';
+import {
+  CveSearchError,
+  MAX_CVE_RESULTS,
+  runNvdCveSearch,
+  sanitizeCveQuery,
+} from './src/utils/cveSearch';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2791,6 +2797,44 @@ export async function startServer() {
       console.error(
         `[api] POST /api/osint/subdomain-takeover failed: ${message}`,
       );
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Vulnerability Intelligence — NIST NVD CVE Search endpoint
+  app.post('/api/osint/cve-search', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { query?: unknown };
+    const sanitized = sanitizeCveQuery(body.query);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_QUERY',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/cve-search received (query=${sanitized.query.slice(0, 120)})`,
+    );
+
+    try {
+      const results = await runNvdCveSearch({
+        query: sanitized.query,
+        resultsPerPage: MAX_CVE_RESULTS,
+        timeoutMs: 12_000,
+        apiKey: process.env.NVD_API_KEY,
+      });
+      console.log(
+        `[api] POST /api/osint/cve-search succeeded (query=${sanitized.query.slice(0, 80)}, count=${results.length})`,
+      );
+      res.json(results);
+    } catch (error) {
+      const status = error instanceof CveSearchError ? error.status : 500;
+      const code =
+        error instanceof CveSearchError ? error.code : 'CVE_SEARCH_FAILED';
+      const message =
+        error instanceof Error ? error.message : 'NIST NVD CVE search failed.';
+      console.error(`[api] POST /api/osint/cve-search failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

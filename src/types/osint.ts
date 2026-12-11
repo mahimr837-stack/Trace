@@ -48,6 +48,7 @@ import type { UrlTraceResult } from '../utils/urlTrace';
 import type { PasteSearchResult } from '../utils/pasteIntel';
 import type { FaviconHashResult } from '../utils/faviconHash';
 import type { TakeoverCheckResult } from '../utils/takeoverCheck';
+import type { CveRecord } from '../utils/cveSearch';
 
 export interface OsintProject {
   id: string;
@@ -477,6 +478,17 @@ export interface TakeoverNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface CveNodeData {
+  kind: 'cve';
+  title: string;
+  queryInput: string;
+  lastCheckedQuery?: string | null;
+  hasSearched?: boolean;
+  results: CveRecord[];
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -519,7 +531,8 @@ export type OsintNodeData =
   | UrlTraceNodeData
   | PasteNodeData
   | FaviconNodeData
-  | TakeoverNodeData;
+  | TakeoverNodeData
+  | CveNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -564,7 +577,8 @@ export type DeployableOsintNodeType =
   | 'urlTraceNode'
   | 'pasteNode'
   | 'faviconNode'
-  | 'takeoverNode';
+  | 'takeoverNode'
+  | 'cveNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];
