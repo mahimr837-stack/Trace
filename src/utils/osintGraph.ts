@@ -43,6 +43,7 @@ import type {
   ThreatIntelNodeData,
   DocMetaNodeData,
   UrlTraceNodeData,
+  PasteNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -91,6 +92,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'threatIntelNode',
   'docMetaNode',
   'urlTraceNode',
+  'pasteNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -832,6 +834,23 @@ export function createOsintNode(params: {
         } satisfies UrlTraceNodeData,
       };
     }
+    case 'pasteNode': {
+      const count = existingNodes.filter((n) => n.type === 'pasteNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `paste-${index}`,
+        type: 'pasteNode',
+        position: explicitPosition ?? { x: 720, y: 540 + offset },
+        data: {
+          kind: 'paste',
+          title: `Paste Intel ${index}`,
+          queryInput: '',
+          lastResult: null,
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies PasteNodeData,
+      };
+    }
   }
 }
 
@@ -900,6 +919,8 @@ export const HANDLE_IDS = {
   DOC_META_OUT: 'doc-meta-out',
   URL_TRACE_IN: 'url-trace-in',
   URL_TRACE_OUT: 'url-trace-out',
+  PASTE_IN: 'paste-in',
+  PASTE_OUT: 'paste-out',
 } as const;
 
 /**
@@ -1158,6 +1179,8 @@ export function isValidOsintConnection(
   const targetIsDocMeta = targetNode.type === 'docMetaNode';
   const sourceIsUrlTrace = sourceNode.type === 'urlTraceNode';
   const targetIsUrlTrace = targetNode.type === 'urlTraceNode';
+  const sourceIsPaste = sourceNode.type === 'pasteNode';
+  const targetIsPaste = targetNode.type === 'pasteNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -2202,7 +2225,7 @@ export function isValidOsintConnection(
     return fromEmailOut && toTargetPort;
   }
 
-  // SearchNode (SEARCH_OUT) -> DomainNode / WebNode / ArchiveNode / WhoisNode / DocMetaNode / UrlTraceNode
+  // SearchNode (SEARCH_OUT) -> DomainNode / WebNode / ArchiveNode / WhoisNode / DocMetaNode / UrlTraceNode / PasteNode
   if (
     sourceIsSearch &&
     (targetIsDomain ||
@@ -2210,7 +2233,8 @@ export function isValidOsintConnection(
       targetIsArchive ||
       targetIsWhois ||
       targetIsDocMeta ||
-      targetIsUrlTrace)
+      targetIsUrlTrace ||
+      targetIsPaste)
   ) {
     const fromSearchOut =
       !connection.sourceHandle ||
@@ -2225,7 +2249,9 @@ export function isValidOsintConnection(
             ? HANDLE_IDS.WHOIS_IN
             : targetIsDocMeta
               ? HANDLE_IDS.DOC_META_IN
-              : HANDLE_IDS.URL_TRACE_IN;
+              : targetIsUrlTrace
+                ? HANDLE_IDS.URL_TRACE_IN
+                : HANDLE_IDS.PASTE_IN;
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromSearchOut && toTargetPort;
@@ -2433,6 +2459,69 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromUrlTraceOut && toTargetPort;
+  }
+
+  // TextNode / DomainNode / IpIntelNode / EmailNode / BreachNode / IdentityNode -> PasteNode (PASTE_IN)
+  if (
+    (sourceIsText ||
+      sourceIsDomain ||
+      sourceIsIpIntel ||
+      sourceIsEmail ||
+      sourceIsBreach ||
+      sourceIsIdentity) &&
+    targetIsPaste
+  ) {
+    const expectedOut = sourceIsText
+      ? HANDLE_IDS.TEXT_OUT
+      : sourceIsDomain
+        ? HANDLE_IDS.DOMAIN_OUT
+        : sourceIsIpIntel
+          ? HANDLE_IDS.IP_INTEL_OUT
+          : sourceIsEmail
+            ? HANDLE_IDS.EMAIL_OUT
+            : sourceIsBreach
+              ? HANDLE_IDS.BREACH_OUT
+              : HANDLE_IDS.IDENTITY_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toPasteIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.PASTE_IN;
+    return fromSourceOut && toPasteIn;
+  }
+
+  // PasteNode (PASTE_OUT) -> ChatNode / ResultNode / BreachNode / IdentityNode / DomainNode / IpIntelNode
+  if (
+    sourceIsPaste &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsBreach ||
+      targetIsIdentity ||
+      targetIsDomain ||
+      targetIsIpIntel)
+  ) {
+    const fromPasteOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.PASTE_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromPasteOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsBreach
+        ? HANDLE_IDS.BREACH_IN
+        : targetIsIdentity
+          ? HANDLE_IDS.IDENTITY_IN
+          : targetIsDomain
+            ? HANDLE_IDS.DOMAIN_IN
+            : HANDLE_IDS.IP_INTEL_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromPasteOut && toTargetPort;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

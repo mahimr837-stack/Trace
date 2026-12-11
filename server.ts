@@ -145,6 +145,13 @@ import {
   URL_TRACE_MAX_HOPS,
   UrlTraceError,
 } from './src/utils/urlTrace';
+import {
+  MAX_PASTE_RAW_CHARS,
+  MAX_TOP_PASTES,
+  PasteIntelError,
+  runPsbdmpPasteSearch,
+  sanitizePasteQuery,
+} from './src/utils/pasteIntel';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2657,6 +2664,44 @@ export async function startServer() {
       const message =
         error instanceof Error ? error.message : 'URL redirect trace failed.';
       console.error(`[api] POST /api/osint/url-trace failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Paste Site & Leak Intelligence endpoint (psbdmp.ws)
+  app.post('/api/osint/paste-search', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { query?: unknown };
+    const sanitized = sanitizePasteQuery(body.query);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_QUERY',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/paste-search received (query=${sanitized.query.slice(0, 120)})`,
+    );
+
+    try {
+      const result = await runPsbdmpPasteSearch({
+        query: sanitized.query,
+        topLimit: MAX_TOP_PASTES,
+        maxChars: MAX_PASTE_RAW_CHARS,
+        timeoutMs: 10_000,
+      });
+      console.log(
+        `[api] POST /api/osint/paste-search succeeded (totalFound=${result.totalFound}, retrieved=${result.pastes.length})`,
+      );
+      res.json(result);
+    } catch (error) {
+      const status = error instanceof PasteIntelError ? error.status : 500;
+      const code =
+        error instanceof PasteIntelError ? error.code : 'PASTE_SEARCH_FAILED';
+      const message =
+        error instanceof Error ? error.message : 'Pastebin archive search failed.';
+      console.error(`[api] POST /api/osint/paste-search failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

@@ -45,6 +45,7 @@ import type {
 } from '../utils/threatIntel';
 import type { DocMetaResult } from '../utils/docMeta';
 import type { UrlTraceResult } from '../utils/urlTrace';
+import type { PasteSearchResult } from '../utils/pasteIntel';
 
 export interface OsintProject {
   id: string;
@@ -449,6 +450,15 @@ export interface UrlTraceNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface PasteNodeData {
+  kind: 'paste';
+  title: string;
+  queryInput: string;
+  lastResult: PasteSearchResult | null;
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -488,7 +498,8 @@ export type OsintNodeData =
   | WhoisNodeData
   | ThreatIntelNodeData
   | DocMetaNodeData
-  | UrlTraceNodeData;
+  | UrlTraceNodeData
+  | PasteNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -530,7 +541,8 @@ export type DeployableOsintNodeType =
   | 'whoisNode'
   | 'threatIntelNode'
   | 'docMetaNode'
-  | 'urlTraceNode';
+  | 'urlTraceNode'
+  | 'pasteNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

@@ -61,6 +61,7 @@ import type {
   ThreatIntelNodeData,
   DocMetaNodeData,
   UrlTraceNodeData,
+  PasteNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -237,6 +238,11 @@ import {
   runBackendUrlTrace,
   sanitizeTraceUrl,
 } from '../utils/urlTrace';
+import {
+  buildPasteLeakPrompt,
+  runBackendPasteSearch,
+  sanitizePasteQuery,
+} from '../utils/pasteIntel';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -589,6 +595,8 @@ interface CanvasState {
   analyzingDocContextIds: Record<string, boolean>;
   tracingUrlIds: Record<string, boolean>;
   analyzingUrlContextIds: Record<string, boolean>;
+  searchingPasteIds: Record<string, boolean>;
+  analyzingPasteLeakIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -663,6 +671,7 @@ interface CanvasState {
   addThreatIntelNode: (position?: { x: number; y: number }) => void;
   addDocMetaNode: (position?: { x: number; y: number }) => void;
   addUrlTraceNode: (position?: { x: number; y: number }) => void;
+  addPasteNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -712,6 +721,10 @@ interface CanvasState {
   updateUrlTraceNodeData: (
     nodeId: string,
     patch: Partial<UrlTraceNodeData>,
+  ) => void;
+  updatePasteNodeData: (
+    nodeId: string,
+    patch: Partial<PasteNodeData>,
   ) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
@@ -851,6 +864,12 @@ interface CanvasState {
   analyzeUrlContextForNode: (
     urlTraceNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runPasteSearchForNode: (
+    pasteNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzePasteLeakForNode: (
+    pasteNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -928,6 +947,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingDocContextIds: {},
   tracingUrlIds: {},
   analyzingUrlContextIds: {},
+  searchingPasteIds: {},
+  analyzingPasteLeakIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -2040,11 +2061,73 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    let pendingPastePipeTargetId: string | null = null;
+    if (sourceNode && targetNode && targetNode.data.kind === 'paste') {
+      let pipedQuery: string | null = null;
+
+      if (sourceNode.data.kind === 'text') {
+        const selectedEmail = sourceNode.data.selectedByCategory?.emails;
+        const selectedDomain = sourceNode.data.selectedByCategory?.domains;
+        const selectedIp = sourceNode.data.selectedByCategory?.ips;
+        pipedQuery =
+          selectedEmail ||
+          sourceNode.data.extracted?.emails?.[0] ||
+          selectedDomain ||
+          sourceNode.data.extracted?.domains?.[0] ||
+          selectedIp ||
+          sourceNode.data.extracted?.ips?.[0] ||
+          null;
+      } else if (sourceNode.data.kind === 'search') {
+        const firstUrl = sourceNode.data.results[0]?.url?.trim();
+        const domain = firstUrl ? extractDomainFromSearchUrl(firstUrl) : null;
+        pipedQuery =
+          domain ||
+          sourceNode.data.lastCheckedQuery?.trim() ||
+          sourceNode.data.query.trim() ||
+          null;
+      } else if (sourceNode.data.kind === 'domain') {
+        pipedQuery =
+          (
+            sourceNode.data.lastCheckedDomain || sourceNode.data.domainInput
+          ).trim() || null;
+      } else if (sourceNode.data.kind === 'ipIntel') {
+        pipedQuery =
+          (sourceNode.data.lastResult?.ip || sourceNode.data.ipInput).trim() ||
+          null;
+      } else if (sourceNode.data.kind === 'email') {
+        pipedQuery =
+          (
+            sourceNode.data.lastResult?.email || sourceNode.data.emailInput
+          ).trim() || null;
+      }
+
+      if (pipedQuery) {
+        const finalQuery = pipedQuery;
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 'paste') {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              queryInput: finalQuery,
+            } satisfies PasteNodeData,
+          };
+        });
+        pendingPastePipeTargetId = targetNode.id;
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingPastePipeTargetId) {
+      void get().runPasteSearchForNode(pendingPastePipeTargetId);
+    }
 
     if (pendingUrlTracePipeTargetId) {
       void get().runUrlTraceForNode(pendingUrlTracePipeTargetId);
@@ -2269,6 +2352,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addUrlTraceNode: (position) => {
     get().deployNode('urlTraceNode', position);
+  },
+
+  addPasteNode: (position) => {
+    get().deployNode('pasteNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -2892,6 +2979,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies UrlTraceNodeData,
+        };
+      }),
+    }));
+  },
+
+  updatePasteNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'paste') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies PasteNodeData,
         };
       }),
     }));
@@ -5814,6 +5916,122 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingUrlContextIds: {
           ...s.analyzingUrlContextIds,
           [urlTraceNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runPasteSearchForNode: async (pasteNodeId) => {
+    const pasteNode = get().nodes.find((n) => n.id === pasteNodeId);
+    if (!pasteNode || pasteNode.data.kind !== 'paste') {
+      return { ok: false, error: 'PasteNode not found.' };
+    }
+
+    const sanitized = sanitizePasteQuery(pasteNode.data.queryInput);
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      searchingPasteIds: {
+        ...s.searchingPasteIds,
+        [pasteNodeId]: true,
+      },
+    }));
+
+    try {
+      const result = await runBackendPasteSearch({ query: sanitized.query });
+      get().updatePasteNodeData(pasteNodeId, {
+        queryInput: result.query,
+        lastResult: result,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Pastebin archive search failed.',
+      };
+    } finally {
+      set((s) => ({
+        searchingPasteIds: {
+          ...s.searchingPasteIds,
+          [pasteNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzePasteLeakForNode: async (pasteNodeId) => {
+    const pasteNode = get().nodes.find((n) => n.id === pasteNodeId);
+    if (!pasteNode || pasteNode.data.kind !== 'paste') {
+      return { ok: false, error: 'PasteNode not found.' };
+    }
+
+    if (!pasteNode.data.lastResult) {
+      return {
+        ok: false,
+        error: 'Search Pastebin archives first before analyzing leaks.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingPasteLeakIds: {
+        ...s.analyzingPasteLeakIds,
+        [pasteNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildPasteLeakPrompt(pasteNode.data.lastResult);
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a threat intelligence and data-leak OSINT analyst. Inspect raw Pastebin dump snippets objectively to classify leaked data (credential stuffing lists, SQL database dumps, password hashes, API keys, source code) and evaluate exposure severity for the target query.',
+        promptText,
+        images: [],
+      });
+
+      get().updatePasteNodeData(pasteNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze Pastebin leak context.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingPasteLeakIds: {
+          ...s.analyzingPasteLeakIds,
+          [pasteNodeId]: false,
         },
       }));
     }

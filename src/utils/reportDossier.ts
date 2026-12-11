@@ -563,6 +563,26 @@ function summarizeNodeForDossier(
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 'paste':
+      return {
+        ...base,
+        vector: 'Paste Site & Leak Intelligence (psbdmp)',
+        inputs: {
+          query: node.data.lastResult?.query || node.data.queryInput || null,
+        },
+        results: node.data.lastResult
+          ? {
+              totalFound: node.data.lastResult.totalFound,
+              pastes: node.data.lastResult.pastes.map((p) => ({
+                id: p.id,
+                time: p.time,
+                tags: p.tags,
+                preview: p.rawText.slice(0, 400),
+              })),
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
     default:
       return {
         ...base,
