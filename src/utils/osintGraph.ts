@@ -42,6 +42,7 @@ import type {
   WhoisNodeData,
   ThreatIntelNodeData,
   DocMetaNodeData,
+  UrlTraceNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -89,6 +90,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'whoisNode',
   'threatIntelNode',
   'docMetaNode',
+  'urlTraceNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -811,6 +813,25 @@ export function createOsintNode(params: {
         } satisfies DocMetaNodeData,
       };
     }
+    case 'urlTraceNode': {
+      const count = existingNodes.filter(
+        (n) => n.type === 'urlTraceNode',
+      ).length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `urltrace-${index}`,
+        type: 'urlTraceNode',
+        position: explicitPosition ?? { x: 680, y: 520 + offset },
+        data: {
+          kind: 'urlTrace',
+          title: `URL Tracer ${index}`,
+          urlInput: '',
+          lastResult: null,
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies UrlTraceNodeData,
+      };
+    }
   }
 }
 
@@ -877,6 +898,8 @@ export const HANDLE_IDS = {
   THREAT_INTEL_OUT: 'threat-intel-out',
   DOC_META_IN: 'doc-meta-in',
   DOC_META_OUT: 'doc-meta-out',
+  URL_TRACE_IN: 'url-trace-in',
+  URL_TRACE_OUT: 'url-trace-out',
 } as const;
 
 /**
@@ -1133,6 +1156,8 @@ export function isValidOsintConnection(
   const targetIsThreatIntel = targetNode.type === 'threatIntelNode';
   const sourceIsDocMeta = sourceNode.type === 'docMetaNode';
   const targetIsDocMeta = targetNode.type === 'docMetaNode';
+  const sourceIsUrlTrace = sourceNode.type === 'urlTraceNode';
+  const targetIsUrlTrace = targetNode.type === 'urlTraceNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -2177,14 +2202,15 @@ export function isValidOsintConnection(
     return fromEmailOut && toTargetPort;
   }
 
-  // SearchNode (SEARCH_OUT) -> DomainNode / WebNode / ArchiveNode / WhoisNode / DocMetaNode
+  // SearchNode (SEARCH_OUT) -> DomainNode / WebNode / ArchiveNode / WhoisNode / DocMetaNode / UrlTraceNode
   if (
     sourceIsSearch &&
     (targetIsDomain ||
       targetIsWeb ||
       targetIsArchive ||
       targetIsWhois ||
-      targetIsDocMeta)
+      targetIsDocMeta ||
+      targetIsUrlTrace)
   ) {
     const fromSearchOut =
       !connection.sourceHandle ||
@@ -2197,7 +2223,9 @@ export function isValidOsintConnection(
           ? HANDLE_IDS.ARCHIVE_IN
           : targetIsWhois
             ? HANDLE_IDS.WHOIS_IN
-            : HANDLE_IDS.DOC_META_IN;
+            : targetIsDocMeta
+              ? HANDLE_IDS.DOC_META_IN
+              : HANDLE_IDS.URL_TRACE_IN;
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromSearchOut && toTargetPort;
@@ -2350,6 +2378,61 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromDocMetaOut && toTargetPort;
+  }
+
+  // TextNode / WebNode / ArchiveNode -> UrlTraceNode (URL_TRACE_IN)
+  if ((sourceIsText || sourceIsWeb || sourceIsArchive) && targetIsUrlTrace) {
+    const expectedOut = sourceIsText
+      ? HANDLE_IDS.TEXT_OUT
+      : sourceIsWeb
+        ? HANDLE_IDS.WEB_OUT
+        : HANDLE_IDS.ARCHIVE_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toUrlTraceIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.URL_TRACE_IN;
+    return fromSourceOut && toUrlTraceIn;
+  }
+
+  // UrlTraceNode (URL_TRACE_OUT) -> ChatNode / ResultNode / DomainNode / WebNode / WhoisNode / ThreatIntelNode / DocMetaNode / ArchiveNode
+  if (
+    sourceIsUrlTrace &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsDomain ||
+      targetIsWeb ||
+      targetIsWhois ||
+      targetIsThreatIntel ||
+      targetIsDocMeta ||
+      targetIsArchive)
+  ) {
+    const fromUrlTraceOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.URL_TRACE_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromUrlTraceOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsDomain
+        ? HANDLE_IDS.DOMAIN_IN
+        : targetIsWeb
+          ? HANDLE_IDS.WEB_IN
+          : targetIsWhois
+            ? HANDLE_IDS.WHOIS_IN
+            : targetIsThreatIntel
+              ? HANDLE_IDS.THREAT_INTEL_IN
+              : targetIsDocMeta
+                ? HANDLE_IDS.DOC_META_IN
+                : HANDLE_IDS.ARCHIVE_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromUrlTraceOut && toTargetPort;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

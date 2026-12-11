@@ -40,6 +40,7 @@ import {
   Phone,
   Plus,
   Radar,
+  Route,
   ScanFace,
   ScanSearch,
   ScanText,
@@ -95,6 +96,7 @@ import { SearchNode } from './components/nodes/SearchNode';
 import { WhoisNode } from './components/nodes/WhoisNode';
 import { ThreatIntelNode } from './components/nodes/ThreatIntelNode';
 import { DocMetaNode } from './components/nodes/DocMetaNode';
+import { UrlTraceNode } from './components/nodes/UrlTraceNode';
 import { Dashboard } from './components/Dashboard';
 import { GlobalSettingsModal } from './components/GlobalSettingsModal';
 import { RedBezierEdge } from './components/edges/RedBezierEdge';
@@ -156,6 +158,7 @@ const nodeTypes: NodeTypes = {
   whoisNode: WhoisNode,
   threatIntelNode: ThreatIntelNode,
   docMetaNode: DocMetaNode,
+  urlTraceNode: UrlTraceNode,
 };
 
 const edgeTypes: EdgeTypes = {
@@ -986,6 +989,22 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
 
             <button
               type="button"
+              draggable
+              onDragStart={(e) => handleToolbarNodeDragStart(e, 'urlTraceNode')}
+              onDragEnd={handleToolbarNodeDragEnd}
+              onClick={() => deployNode('urlTraceNode')}
+              aria-label="Add URL Tracer Node"
+              data-testid="add-url-trace-node-btn"
+              data-node-type="urlTraceNode"
+              title="Click to add or drag onto canvas"
+              className="inline-flex cursor-grab select-none items-center gap-1 rounded-lg px-1 py-1.5 text-[11px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100 hover:text-neutral-900 active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 whitespace-nowrap shrink-0"
+            >
+              <Route className="h-3 w-3 text-[#ff4d4d] pointer-events-none" />
+              <span className="pointer-events-none">URL Trace</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => fitView({ padding: 0.22, duration: 280 })}
               aria-label="Fit canvas to nodes"
               title="Fit canvas to nodes"
@@ -1139,7 +1158,8 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
               node.type === 'searchNode' ||
               node.type === 'whoisNode' ||
               node.type === 'threatIntelNode' ||
-              node.type === 'docMetaNode'
+              node.type === 'docMetaNode' ||
+              node.type === 'urlTraceNode'
             ) {
               return '#525252';
             }

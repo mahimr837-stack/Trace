@@ -545,6 +545,24 @@ function summarizeNodeForDossier(
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 'urlTrace':
+      return {
+        ...base,
+        vector: 'Link Analysis (Redirect Tracer)',
+        inputs: {
+          url: node.data.lastResult?.originalUrl || node.data.urlInput || null,
+        },
+        results: node.data.lastResult
+          ? {
+              originalUrl: node.data.lastResult.originalUrl,
+              finalUrl: node.data.lastResult.finalUrl,
+              hopCount: node.data.lastResult.hops.length,
+              hops: node.data.lastResult.hops,
+              trackingParams: node.data.lastResult.trackingParams,
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
     default:
       return {
         ...base,

@@ -60,6 +60,7 @@ import type {
   WhoisNodeData,
   ThreatIntelNodeData,
   DocMetaNodeData,
+  UrlTraceNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -231,6 +232,11 @@ import {
   runBackendDocMeta,
   sanitizeDocMetaUrl,
 } from '../utils/docMeta';
+import {
+  buildUrlTraceContextPrompt,
+  runBackendUrlTrace,
+  sanitizeTraceUrl,
+} from '../utils/urlTrace';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -581,6 +587,8 @@ interface CanvasState {
   analyzingThreatContextIds: Record<string, boolean>;
   extractingDocMetaIds: Record<string, boolean>;
   analyzingDocContextIds: Record<string, boolean>;
+  tracingUrlIds: Record<string, boolean>;
+  analyzingUrlContextIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -654,6 +662,7 @@ interface CanvasState {
   addWhoisNode: (position?: { x: number; y: number }) => void;
   addThreatIntelNode: (position?: { x: number; y: number }) => void;
   addDocMetaNode: (position?: { x: number; y: number }) => void;
+  addUrlTraceNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -699,6 +708,10 @@ interface CanvasState {
   updateDocMetaNodeData: (
     nodeId: string,
     patch: Partial<DocMetaNodeData>,
+  ) => void;
+  updateUrlTraceNodeData: (
+    nodeId: string,
+    patch: Partial<UrlTraceNodeData>,
   ) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
@@ -832,6 +845,12 @@ interface CanvasState {
   analyzeDocContextForNode: (
     docMetaNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runUrlTraceForNode: (
+    urlTraceNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeUrlContextForNode: (
+    urlTraceNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -907,6 +926,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingThreatContextIds: {},
   extractingDocMetaIds: {},
   analyzingDocContextIds: {},
+  tracingUrlIds: {},
+  analyzingUrlContextIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1986,11 +2007,48 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    let pendingUrlTracePipeTargetId: string | null = null;
+    if (sourceNode && targetNode && targetNode.data.kind === 'urlTrace') {
+      let pipedUrl: string | null = null;
+
+      if (sourceNode.data.kind === 'text') {
+        const selectedUrl = sourceNode.data.selectedByCategory?.urls;
+        pipedUrl = selectedUrl || sourceNode.data.extracted?.urls?.[0] || null;
+      } else if (sourceNode.data.kind === 'search') {
+        pipedUrl = sourceNode.data.results[0]?.url?.trim() || null;
+      } else if (sourceNode.data.kind === 'web') {
+        pipedUrl =
+          (sourceNode.data.lastResult?.url || sourceNode.data.urlInput).trim() ||
+          null;
+      }
+
+      if (pipedUrl) {
+        const finalUrl = pipedUrl;
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 'urlTrace') {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              urlInput: finalUrl,
+            } satisfies UrlTraceNodeData,
+          };
+        });
+        pendingUrlTracePipeTargetId = targetNode.id;
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingUrlTracePipeTargetId) {
+      void get().runUrlTraceForNode(pendingUrlTracePipeTargetId);
+    }
 
     if (pendingDocMetaPipeTargetId) {
       void get().runDocMetaForNode(pendingDocMetaPipeTargetId);
@@ -2207,6 +2265,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addDocMetaNode: (position) => {
     get().deployNode('docMetaNode', position);
+  },
+
+  addUrlTraceNode: (position) => {
+    get().deployNode('urlTraceNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -2815,6 +2877,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies DocMetaNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateUrlTraceNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'urlTrace') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies UrlTraceNodeData,
         };
       }),
     }));
@@ -5621,6 +5698,122 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingDocContextIds: {
           ...s.analyzingDocContextIds,
           [docMetaNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runUrlTraceForNode: async (urlTraceNodeId) => {
+    const traceNode = get().nodes.find((n) => n.id === urlTraceNodeId);
+    if (!traceNode || traceNode.data.kind !== 'urlTrace') {
+      return { ok: false, error: 'UrlTraceNode not found.' };
+    }
+
+    const sanitized = sanitizeTraceUrl(traceNode.data.urlInput);
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      tracingUrlIds: {
+        ...s.tracingUrlIds,
+        [urlTraceNodeId]: true,
+      },
+    }));
+
+    try {
+      const result = await runBackendUrlTrace({ url: sanitized.url });
+      get().updateUrlTraceNodeData(urlTraceNodeId, {
+        urlInput: result.originalUrl,
+        lastResult: result,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'URL redirect trace failed.',
+      };
+    } finally {
+      set((s) => ({
+        tracingUrlIds: {
+          ...s.tracingUrlIds,
+          [urlTraceNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeUrlContextForNode: async (urlTraceNodeId) => {
+    const traceNode = get().nodes.find((n) => n.id === urlTraceNodeId);
+    if (!traceNode || traceNode.data.kind !== 'urlTrace') {
+      return { ok: false, error: 'UrlTraceNode not found.' };
+    }
+
+    if (!traceNode.data.lastResult) {
+      return {
+        ok: false,
+        error: 'Trace a URL first before analyzing link context.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingUrlContextIds: {
+        ...s.analyzingUrlContextIds,
+        [urlTraceNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildUrlTraceContextPrompt(traceNode.data.lastResult);
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are an OSINT link analysis and OPSEC specialist. Inspect HTTP redirect chains, intermediate hosts, shorteners, and marketing/tracking parameters objectively to infer link origin, attribution trackers, cloaking proxies, or malicious redirect indicators.',
+        promptText,
+        images: [],
+      });
+
+      get().updateUrlTraceNodeData(urlTraceNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze link context.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingUrlContextIds: {
+          ...s.analyzingUrlContextIds,
+          [urlTraceNodeId]: false,
         },
       }));
     }

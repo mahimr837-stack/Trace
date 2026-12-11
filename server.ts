@@ -139,6 +139,12 @@ import {
   sanitizeDocMetaUrl,
 } from './src/utils/docMeta';
 import { downloadAndExtractDocMeta } from './src/utils/docMetaParser';
+import {
+  sanitizeTraceUrl,
+  traceUrlRedirects,
+  URL_TRACE_MAX_HOPS,
+  UrlTraceError,
+} from './src/utils/urlTrace';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2613,6 +2619,44 @@ export async function startServer() {
           ? error.message
           : 'Document metadata extraction failed.';
       console.error(`[api] POST /api/osint/doc-meta failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Link Analysis & Redirect Tracer endpoint
+  app.post('/api/osint/url-trace', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { url?: unknown };
+    const sanitized = sanitizeTraceUrl(body.url);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_URL',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/url-trace received (url=${sanitized.url.slice(0, 140)})`,
+    );
+
+    try {
+      const result = await traceUrlRedirects({
+        url: sanitized.url,
+        maxHops: URL_TRACE_MAX_HOPS,
+        timeoutMs: 8_000,
+        dnsLookup: async (hostname) => dns.promises.lookup(hostname, { all: true }),
+      });
+      console.log(
+        `[api] POST /api/osint/url-trace succeeded (hops=${result.hops.length}, finalUrl=${result.finalUrl.slice(0, 120)}, trackingKeys=${Object.keys(result.trackingParams).length})`,
+      );
+      res.json(result);
+    } catch (error) {
+      const status = error instanceof UrlTraceError ? error.status : 500;
+      const code =
+        error instanceof UrlTraceError ? error.code : 'URL_TRACE_FAILED';
+      const message =
+        error instanceof Error ? error.message : 'URL redirect trace failed.';
+      console.error(`[api] POST /api/osint/url-trace failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });
