@@ -40,6 +40,7 @@
     "leaflet": "^1.9.4",
     "libphonenumber-js": "^1.13.17",
     "lucide-react": "^0.546.0",
+    "mermaid": "^12.4.1",
     "motion": "^12.23.24",
     "murmurhash3js": "^3.0.1",
     "pdf-parse": "^2.4.5",

@@ -53,6 +53,7 @@ import {
   Search,
   Server,
   Settings,
+  Share2,
   Shield,
   ShieldAlert,
   ShieldX,
@@ -113,6 +114,7 @@ import { S3Node } from './components/nodes/S3Node';
 import { TwitterNode } from './components/nodes/TwitterNode';
 import { UrlhausNode } from './components/nodes/UrlhausNode';
 import { VtRepNode } from './components/nodes/VtRepNode';
+import { MapperNode } from './components/nodes/MapperNode';
 import { Dashboard } from './components/Dashboard';
 import { GlobalSettingsModal } from './components/GlobalSettingsModal';
 import { RedBezierEdge } from './components/edges/RedBezierEdge';
@@ -183,6 +185,7 @@ const nodeTypes: NodeTypes = {
   twitterNode: TwitterNode,
   urlhausNode: UrlhausNode,
   vtRepNode: VtRepNode,
+  mapperNode: MapperNode,
 };
 
 const edgeTypes: EdgeTypes = {
@@ -1157,6 +1160,22 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
 
             <button
               type="button"
+              draggable
+              onDragStart={(e) => handleToolbarNodeDragStart(e, 'mapperNode')}
+              onDragEnd={handleToolbarNodeDragEnd}
+              onClick={() => deployNode('mapperNode')}
+              aria-label="Add Entity Mapper Node"
+              data-testid="add-mapper-node-btn"
+              data-node-type="mapperNode"
+              title="Click to add or drag onto canvas"
+              className="inline-flex cursor-grab select-none items-center gap-1 rounded-lg px-1 py-1.5 text-[11px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100 hover:text-neutral-900 active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 whitespace-nowrap shrink-0"
+            >
+              <Share2 className="h-3 w-3 text-[#ff4d4d] pointer-events-none" />
+              <span className="pointer-events-none">Mapper</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => fitView({ padding: 0.22, duration: 280 })}
               aria-label="Fit canvas to nodes"
               title="Fit canvas to nodes"
@@ -1278,6 +1297,7 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
             if (node.type === 'cropNode') return '#fb7185';
             if (node.type === 'resultNode') return '#171717';
             if (node.type === 'reportNode') return '#171717';
+            if (node.type === 'mapperNode') return '#171717';
             if (
               node.type === 'ocrNode' ||
               node.type === 'exifNode' ||

@@ -711,6 +711,19 @@ function summarizeNodeForDossier(
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 'mapper':
+      return {
+        ...base,
+        vector: 'Entity Relationship Map (Mermaid)',
+        inputs: {
+          nodeCount: node.data.nodeCount ?? 0,
+        },
+        results: {
+          mermaidCode: node.data.mermaidCode,
+          generatedAt: node.data.generatedAt ?? null,
+        },
+        aiAnalysis: null,
+      };
     default:
       return {
         ...base,

@@ -539,6 +539,14 @@ export interface VtRepNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface MapperNodeData {
+  kind: 'mapper';
+  title: string;
+  mermaidCode: string;
+  nodeCount?: number;
+  generatedAt?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -586,7 +594,8 @@ export type OsintNodeData =
   | S3NodeData
   | TwitterNodeData
   | UrlhausNodeData
-  | VtRepNodeData;
+  | VtRepNodeData
+  | MapperNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -636,7 +645,8 @@ export type DeployableOsintNodeType =
   | 's3Node'
   | 'twitterNode'
   | 'urlhausNode'
-  | 'vtRepNode';
+  | 'vtRepNode'
+  | 'mapperNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

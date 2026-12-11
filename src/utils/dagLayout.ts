@@ -65,6 +65,7 @@ const DEFAULT_DIMENSIONS_BY_TYPE: Record<string, NodeDimensions> = {
   twitterNode: { width: 350, height: 480 },
   urlhausNode: { width: 350, height: 480 },
   vtRepNode: { width: 350, height: 480 },
+  mapperNode: { width: 440, height: 520 },
 };
 
 const FALLBACK_NODE_DIMENSIONS: NodeDimensions = {

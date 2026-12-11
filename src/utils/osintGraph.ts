@@ -51,6 +51,7 @@ import type {
   TwitterNodeData,
   UrlhausNodeData,
   VtRepNodeData,
+  MapperNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -107,6 +108,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'twitterNode',
   'urlhausNode',
   'vtRepNode',
+  'mapperNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -998,6 +1000,24 @@ export function createOsintNode(params: {
         } satisfies VtRepNodeData,
       };
     }
+    case 'mapperNode': {
+      const count = existingNodes.filter(
+        (n) => n.type === 'mapperNode',
+      ).length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `mapper-${index}`,
+        type: 'mapperNode',
+        position: explicitPosition ?? { x: 1220, y: 460 + offset },
+        data: {
+          kind: 'mapper',
+          title: `Entity Mapper ${index}`,
+          mermaidCode: '',
+          nodeCount: 0,
+          generatedAt: null,
+        } satisfies MapperNodeData,
+      };
+    }
   }
 }
 
@@ -1083,6 +1103,7 @@ export const HANDLE_IDS = {
   URLHAUS_OUT: 'urlhaus-out',
   VT_REP_IN: 'vt-rep-in',
   VT_REP_OUT: 'vt-rep-out',
+  MAPPER_IN: 'mapper-in',
 } as const;
 
 /**
@@ -3092,6 +3113,14 @@ export function isValidOsintConnection(
       !connection.targetHandle ||
       connection.targetHandle === HANDLE_IDS.REPORT_IN;
     return toReportIn;
+  }
+
+  // All deployable nodes -> MapperNode (MAPPER_IN)
+  if (sourceNode.type !== 'mapperNode' && targetNode.type === 'mapperNode') {
+    const toMapperIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.MAPPER_IN;
+    return toMapperIn;
   }
 
   return false;
