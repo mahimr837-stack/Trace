@@ -15,6 +15,7 @@ import {
   type Edge,
   type EdgeChange,
   type NodeChange,
+  type Viewport,
 } from 'reactflow';
 import type {
   ChatContextMap,
@@ -202,7 +203,15 @@ import {
   buildReportExecutiveSummaryPrompt,
   compileReportDossier,
   renderDossierMarkdown,
+  triggerBrowserDownload,
 } from '../utils/reportDossier';
+import {
+  buildProjectExportFilename,
+  DEFAULT_CANVAS_VIEWPORT,
+  parseAndValidateProjectFile,
+  serializeProjectFile,
+  type TraceProjectExportPayload,
+} from '../utils/projectFile';
 import {
   buildRedditBehaviorPrompt,
   runBackendRedditIntel,
@@ -594,6 +603,7 @@ interface CanvasState {
   currentProjectId: string | null;
   nodes: OsintNode[];
   edges: Edge[];
+  viewport: Viewport;
   chatContextMap: ChatContextMap;
   nodeCounter: number;
   provider: LlmProviderId;
@@ -681,6 +691,11 @@ interface CanvasState {
   setAlertMessage: (message: string | null) => void;
   clearAlert: () => void;
   hydrateFromIndexedDb: () => Promise<void>;
+  setViewportState: (viewport: Viewport) => void;
+  exportProject: (overrideViewport?: Viewport) => TraceProjectExportPayload;
+  importProject: (
+    jsonData: string,
+  ) => { ok: boolean; viewport?: Viewport; error?: string };
   clearCanvas: () => Promise<void>;
   resetToSampleCanvas: () => void;
   autoLayoutNodes: (direction?: DagLayoutDirection) => void;
@@ -1032,6 +1047,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   currentProjectId: INITIAL_DEFAULT_PROJECT.id,
   nodes: INITIAL_NODES,
   edges: INITIAL_EDGES,
+  viewport: { ...DEFAULT_CANVAS_VIEWPORT },
   chatContextMap: computeChatContextMap(INITIAL_NODES, INITIAL_EDGES),
   nodeCounter: 4,
   provider: initialGlobalSettings.provider,
@@ -1651,6 +1667,59 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     } finally {
       suppressAutoSave = false;
     }
+  },
+
+  setViewportState: (viewport) => {
+    set({ viewport });
+  },
+
+  exportProject: (overrideViewport) => {
+    const state = get();
+    const payload = serializeProjectFile({
+      nodes: state.nodes,
+      edges: state.edges,
+      viewport: overrideViewport ?? state.viewport,
+    });
+    const filename = buildProjectExportFilename();
+    triggerBrowserDownload(
+      JSON.stringify(payload, null, 2),
+      filename,
+      'application/json;charset=utf-8',
+    );
+    return payload;
+  },
+
+  importProject: (jsonData) => {
+    const parsed = parseAndValidateProjectFile(jsonData);
+    if (!parsed.ok) {
+      set({ alertMessage: parsed.error });
+      return { ok: false, error: parsed.error };
+    }
+
+    const { payload, nextNodeCounter } = parsed;
+    set((state) => {
+      const updatedProjects = syncActiveProjectInList(
+        state.projects,
+        state.currentProjectId,
+        payload.nodes,
+        payload.edges,
+        nextNodeCounter,
+      );
+      return {
+        projects: updatedProjects,
+        nodes: payload.nodes,
+        edges: payload.edges,
+        viewport: payload.viewport,
+        nodeCounter: nextNodeCounter,
+        chatContextMap: computeChatContextMap(payload.nodes, payload.edges),
+        suspectImageUrls: extractSuspectUrlsFromNodes(payload.nodes),
+        alertMessage: null,
+        isHydrated: true,
+        hasAttemptedHydration: true,
+      };
+    });
+
+    return { ok: true, viewport: payload.viewport };
   },
 
   clearCanvas: async () => {

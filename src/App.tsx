@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from 'react';
 import ReactFlow, {
   Background,
   BackgroundVariant,
@@ -60,6 +68,7 @@ import {
   Sparkles,
   Terminal,
   Trash2,
+  Upload,
   UserRoundSearch,
   UserSearch,
   Users,
@@ -227,8 +236,13 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
   const resetToSampleCanvas = useCanvasStore((state) => state.resetToSampleCanvas);
   const autoLayoutNodes = useCanvasStore((state) => state.autoLayoutNodes);
   const injectMobileImage = useCanvasStore((state) => state.injectMobileImage);
+  const setViewportState = useCanvasStore((state) => state.setViewportState);
+  const exportProject = useCanvasStore((state) => state.exportProject);
+  const importProject = useCanvasStore((state) => state.importProject);
+  const setAlertMessage = useCanvasStore((state) => state.setAlertMessage);
 
-  const { fitView, screenToFlowPosition } = useReactFlow();
+  const projectFileInputRef = useRef<HTMLInputElement | null>(null);
+  const { fitView, screenToFlowPosition, getViewport, setViewport } = useReactFlow();
 
   const handleMobileImageReceived = useCallback(
     ({ targetId, imageBase64 }: MobileSyncImagePayload) => {
@@ -339,6 +353,34 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, [edges, nodes]);
 
+  const handleSaveProject = useCallback(() => {
+    exportProject(getViewport());
+  }, [exportProject, getViewport]);
+
+  const handleLoadProjectClick = useCallback(() => {
+    projectFileInputRef.current?.click();
+  }, []);
+
+  const handleImportProjectFile = useCallback(
+    async (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const result = importProject(text);
+        if (result.ok && result.viewport) {
+          window.requestAnimationFrame(() => {
+            setViewport(result.viewport!, { duration: 200 });
+          });
+        }
+      } catch {
+        setAlertMessage('Failed to read the selected project JSON file.');
+      }
+    },
+    [importProject, setAlertMessage, setViewport],
+  );
+
   const handleClearCanvas = useCallback(() => {
     void clearCanvas();
   }, [clearCanvas]);
@@ -367,6 +409,7 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        onMoveEnd={(_event, viewport) => setViewportState(viewport)}
         onDragOver={handleCanvasDragOver}
         onDragLeave={handleCanvasDragLeave}
         onDrop={handleCanvasDrop}
@@ -1197,6 +1240,41 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
               <Workflow className="h-3 w-3 text-[#ff4d4d]" />
               <span>Auto-Layout</span>
             </button>
+
+            <button
+              type="button"
+              onClick={handleSaveProject}
+              aria-label="Save Project JSON"
+              data-testid="save-project-btn"
+              title="Export canvas investigation (nodes, edges, viewport) to JSON"
+              className="inline-flex items-center gap-1 rounded-lg border border-gray-700 bg-gray-900 px-2 py-1.5 text-[11px] font-medium text-gray-100 transition-colors hover:border-gray-600 hover:bg-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="h-3 w-3 text-gray-300" />
+              <span>Save</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleLoadProjectClick}
+              aria-label="Load Project JSON"
+              data-testid="load-project-btn"
+              title="Import canvas investigation from a saved JSON file"
+              className="inline-flex items-center gap-1 rounded-lg border border-gray-700 bg-gray-900 px-2 py-1.5 text-[11px] font-medium text-gray-100 transition-colors hover:border-gray-600 hover:bg-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Upload className="h-3 w-3 text-gray-300" />
+              <span>Load</span>
+            </button>
+
+            <input
+              ref={projectFileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => void handleImportProjectFile(e)}
+              data-testid="load-project-file-input"
+              aria-hidden="true"
+              tabIndex={-1}
+              className="hidden"
+            />
 
             <button
               type="button"
