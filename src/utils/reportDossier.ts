@@ -892,7 +892,7 @@ export function renderDossierMarkdown(dossier: CompiledDossierJson): string {
 
 export function buildExportFilename(
   title: string,
-  ext: 'md' | 'json',
+  ext: 'md' | 'json' | 'svg' | 'pdf',
   date = new Date(),
 ): string {
   const slug = title

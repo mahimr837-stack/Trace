@@ -5,6 +5,7 @@ import {
   Download,
   FileCode2,
   FileDown,
+  FileSpreadsheet,
   FileText,
   Loader2,
   Sparkles,
@@ -15,6 +16,11 @@ import {
   collectUpstreamNodesForReport,
   triggerBrowserDownload,
 } from '../../utils/reportDossier';
+import {
+  buildPdfFilename,
+  exportReportToPdf,
+  markdownToReportHtml,
+} from '../../utils/pdfExport';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
 
@@ -164,6 +170,7 @@ export function ReportNode({ id, data, selected }: NodeProps<ReportNodeData>) {
 
   const [reportError, setReportError] = useState<string | null>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   const upstreamCount = useMemo(
     () => collectUpstreamNodesForReport(id, nodes, edges).length,
@@ -208,6 +215,25 @@ export function ReportNode({ id, data, selected }: NodeProps<ReportNodeData>) {
       'application/json;charset=utf-8',
     );
     setExportMenuOpen(false);
+  };
+
+  const handleExportPdf = async () => {
+    if (!data.markdownReport || isExportingPdf) return;
+    setExportMenuOpen(false);
+    setReportError(null);
+    setIsExportingPdf(true);
+    try {
+      const htmlContent = markdownToReportHtml(data.markdownReport);
+      await exportReportToPdf(htmlContent, buildPdfFilename());
+    } catch (error) {
+      setReportError(
+        error instanceof Error
+          ? `PDF export failed: ${error.message}`
+          : 'Failed to export report as PDF.',
+      );
+    } finally {
+      setIsExportingPdf(false);
+    }
   };
 
   return (
@@ -283,23 +309,42 @@ export function ReportNode({ id, data, selected }: NodeProps<ReportNodeData>) {
             <button
               type="button"
               onClick={() => setExportMenuOpen((prev) => !prev)}
-              disabled={!hasReport}
+              disabled={!hasReport || isExportingPdf}
               data-testid={`report-export-btn-${id}`}
               aria-expanded={exportMenuOpen}
               aria-haspopup="menu"
               className="nodrag inline-flex items-center gap-1 rounded-md border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs font-medium text-gray-100 transition-colors hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <Download className="h-3.5 w-3.5 text-gray-300" />
-              <span>Export</span>
-              <ChevronDown className="h-3 w-3 text-gray-400" />
+              {isExportingPdf ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-300" />
+                  <span>Generating PDF...</span>
+                </>
+              ) : (
+                <>
+                  <Download className="h-3.5 w-3.5 text-gray-300" />
+                  <span>Export</span>
+                  <ChevronDown className="h-3 w-3 text-gray-400" />
+                </>
+              )}
             </button>
 
-            {exportMenuOpen && hasReport && (
+            {exportMenuOpen && hasReport && !isExportingPdf && (
               <div
                 role="menu"
                 data-testid={`report-export-menu-${id}`}
                 className="nodrag absolute right-0 z-20 mt-1 w-40 overflow-hidden rounded-md border border-gray-700 bg-gray-900 py-1"
               >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleExportPdf()}
+                  data-testid={`report-export-pdf-${id}`}
+                  className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11px] text-gray-200 transition-colors hover:bg-gray-800"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-gray-400" />
+                  <span>PDF (.pdf)</span>
+                </button>
                 <button
                   type="button"
                   role="menuitem"
