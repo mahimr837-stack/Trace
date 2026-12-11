@@ -128,6 +128,11 @@ import {
   sanitizeWhoisDomain,
   WhoisLookupError,
 } from './src/utils/whoisIntel';
+import {
+  runOtxThreatIntel,
+  sanitizeThreatIndicator,
+  ThreatIntelError,
+} from './src/utils/threatIntel';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2524,6 +2529,45 @@ export async function startServer() {
           ? error.message
           : 'WHOIS / RDAP lookup failed.';
       console.error(`[api] POST /api/osint/whois-lookup failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Threat Intelligence & Reputation endpoint (AlienVault OTX)
+  app.post('/api/osint/threat-intel', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { indicator?: unknown; type?: unknown };
+    const sanitized = sanitizeThreatIndicator(body.indicator, body.type);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_INDICATOR',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/threat-intel received (type=${sanitized.type}, indicator=${sanitized.indicator})`,
+    );
+
+    try {
+      const result = await runOtxThreatIntel({
+        indicator: sanitized.indicator,
+        type: sanitized.type,
+        timeoutMs: 10_000,
+      });
+      console.log(
+        `[api] POST /api/osint/threat-intel succeeded (indicator=${result.indicator}, pulseCount=${result.pulseCount}, topPulses=${result.pulses.length})`,
+      );
+      res.json(result);
+    } catch (error) {
+      const status = error instanceof ThreatIntelError ? error.status : 500;
+      const code =
+        error instanceof ThreatIntelError ? error.code : 'THREAT_INTEL_FAILED';
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Threat intelligence lookup failed.';
+      console.error(`[api] POST /api/osint/threat-intel failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

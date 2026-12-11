@@ -502,6 +502,27 @@ function summarizeNodeForDossier(
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 'threatIntel':
+      return {
+        ...base,
+        vector: 'Threat Intelligence (AlienVault OTX)',
+        inputs: {
+          indicator:
+            node.data.lastResult?.indicator || node.data.indicatorInput || null,
+          type: node.data.lastResult?.type || node.data.indicatorType,
+        },
+        results: node.data.lastResult
+          ? {
+              status:
+                node.data.lastResult.pulseCount > 0
+                  ? 'MALICIOUS / FLAGGED'
+                  : 'CLEAN',
+              pulseCount: node.data.lastResult.pulseCount,
+              pulses: node.data.lastResult.pulses,
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
     default:
       return {
         ...base,

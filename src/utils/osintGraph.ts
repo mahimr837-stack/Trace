@@ -40,6 +40,7 @@ import type {
   EmailNodeData,
   SearchNodeData,
   WhoisNodeData,
+  ThreatIntelNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -85,6 +86,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'emailNode',
   'searchNode',
   'whoisNode',
+  'threatIntelNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -768,6 +770,26 @@ export function createOsintNode(params: {
         } satisfies WhoisNodeData,
       };
     }
+    case 'threatIntelNode': {
+      const count = existingNodes.filter(
+        (n) => n.type === 'threatIntelNode',
+      ).length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `threat-${index}`,
+        type: 'threatIntelNode',
+        position: explicitPosition ?? { x: 580, y: 460 + offset },
+        data: {
+          kind: 'threatIntel',
+          title: `Threat Intel ${index}`,
+          indicatorInput: '',
+          indicatorType: 'ip',
+          lastResult: null,
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies ThreatIntelNodeData,
+      };
+    }
   }
 }
 
@@ -830,6 +852,8 @@ export const HANDLE_IDS = {
   SEARCH_OUT: 'search-out',
   WHOIS_IN: 'whois-in',
   WHOIS_OUT: 'whois-out',
+  THREAT_INTEL_IN: 'threat-intel-in',
+  THREAT_INTEL_OUT: 'threat-intel-out',
 } as const;
 
 /**
@@ -1082,6 +1106,8 @@ export function isValidOsintConnection(
   const sourceIsSearch = sourceNode.type === 'searchNode';
   const sourceIsWhois = sourceNode.type === 'whoisNode';
   const targetIsWhois = targetNode.type === 'whoisNode';
+  const sourceIsThreatIntel = sourceNode.type === 'threatIntelNode';
+  const targetIsThreatIntel = targetNode.type === 'threatIntelNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -1868,12 +1894,13 @@ export function isValidOsintConnection(
     return fromGeoOut && toTargetPort;
   }
 
-  // TextNode (TEXT_OUT) -> IdentityNode / DomainNode / WhoisNode / IpIntelNode / CryptoNode / PhoneNode
+  // TextNode (TEXT_OUT) -> IdentityNode / DomainNode / WhoisNode / ThreatIntelNode / IpIntelNode / CryptoNode / PhoneNode
   if (
     sourceIsText &&
     (targetIsIdentity ||
       targetIsDomain ||
       targetIsWhois ||
+      targetIsThreatIntel ||
       targetIsIpIntel ||
       targetIsCrypto ||
       targetIsPhone)
@@ -1887,11 +1914,13 @@ export function isValidOsintConnection(
         ? HANDLE_IDS.DOMAIN_IN
         : targetIsWhois
           ? HANDLE_IDS.WHOIS_IN
-          : targetIsIpIntel
-            ? HANDLE_IDS.IP_INTEL_IN
-            : targetIsCrypto
-              ? HANDLE_IDS.CRYPTO_IN
-              : HANDLE_IDS.PHONE_IN;
+          : targetIsThreatIntel
+            ? HANDLE_IDS.THREAT_INTEL_IN
+            : targetIsIpIntel
+              ? HANDLE_IDS.IP_INTEL_IN
+              : targetIsCrypto
+                ? HANDLE_IDS.CRYPTO_IN
+                : HANDLE_IDS.PHONE_IN;
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromTextOut && toTargetPort;
@@ -2187,6 +2216,63 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromWhoisOut && toTargetPort;
+  }
+
+  // IpIntelNode / DomainNode / WhoisNode / WebNode / SearchNode -> ThreatIntelNode (THREAT_INTEL_IN)
+  if (
+    (sourceIsIpIntel ||
+      sourceIsDomain ||
+      sourceIsWhois ||
+      sourceIsWeb ||
+      sourceIsSearch) &&
+    targetIsThreatIntel
+  ) {
+    const expectedOut = sourceIsIpIntel
+      ? HANDLE_IDS.IP_INTEL_OUT
+      : sourceIsDomain
+        ? HANDLE_IDS.DOMAIN_OUT
+        : sourceIsWhois
+          ? HANDLE_IDS.WHOIS_OUT
+          : sourceIsWeb
+            ? HANDLE_IDS.WEB_OUT
+            : HANDLE_IDS.SEARCH_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toThreatIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.THREAT_INTEL_IN;
+    return fromSourceOut && toThreatIn;
+  }
+
+  // ThreatIntelNode (THREAT_INTEL_OUT) -> ChatNode / ResultNode / IpIntelNode / DomainNode / WhoisNode
+  if (
+    sourceIsThreatIntel &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsIpIntel ||
+      targetIsDomain ||
+      targetIsWhois)
+  ) {
+    const fromThreatOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.THREAT_INTEL_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromThreatOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsIpIntel
+        ? HANDLE_IDS.IP_INTEL_IN
+        : targetIsDomain
+          ? HANDLE_IDS.DOMAIN_IN
+          : HANDLE_IDS.WHOIS_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromThreatOut && toTargetPort;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

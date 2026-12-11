@@ -58,6 +58,7 @@ import type {
   EmailNodeData,
   SearchNodeData,
   WhoisNodeData,
+  ThreatIntelNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -216,6 +217,13 @@ import {
   runBackendWhoisLookup,
   sanitizeWhoisDomain,
 } from '../utils/whoisIntel';
+import {
+  buildThreatContextPrompt,
+  isValidIpv4Indicator,
+  runBackendThreatIntel,
+  sanitizeThreatIndicator,
+  type ThreatIndicatorType,
+} from '../utils/threatIntel';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -562,6 +570,8 @@ interface CanvasState {
   searchingWebIds: Record<string, boolean>;
   lookingUpWhoisIds: Record<string, boolean>;
   analyzingWhoisRiskIds: Record<string, boolean>;
+  checkingThreatIntelIds: Record<string, boolean>;
+  analyzingThreatContextIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -633,6 +643,7 @@ interface CanvasState {
   addEmailNode: (position?: { x: number; y: number }) => void;
   addSearchNode: (position?: { x: number; y: number }) => void;
   addWhoisNode: (position?: { x: number; y: number }) => void;
+  addThreatIntelNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -671,6 +682,10 @@ interface CanvasState {
   updateEmailNodeData: (nodeId: string, patch: Partial<EmailNodeData>) => void;
   updateSearchNodeData: (nodeId: string, patch: Partial<SearchNodeData>) => void;
   updateWhoisNodeData: (nodeId: string, patch: Partial<WhoisNodeData>) => void;
+  updateThreatIntelNodeData: (
+    nodeId: string,
+    patch: Partial<ThreatIntelNodeData>,
+  ) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -791,6 +806,12 @@ interface CanvasState {
   analyzeWhoisRegistrationForNode: (
     whoisNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runThreatIntelForNode: (
+    threatIntelNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeThreatContextForNode: (
+    threatIntelNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -862,6 +883,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   searchingWebIds: {},
   lookingUpWhoisIds: {},
   analyzingWhoisRiskIds: {},
+  checkingThreatIntelIds: {},
+  analyzingThreatContextIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1825,11 +1848,91 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    let pendingThreatPipeTargetId: string | null = null;
+    if (sourceNode && targetNode && targetNode.data.kind === 'threatIntel') {
+      let pipedIndicator: string | null = null;
+      let pipedType: ThreatIndicatorType = 'ip';
+
+      if (sourceNode.data.kind === 'ipIntel') {
+        const candidate = (
+          sourceNode.data.lastResult?.ip || sourceNode.data.ipInput
+        ).trim();
+        if (candidate && isValidIpv4Indicator(candidate)) {
+          pipedIndicator = candidate;
+          pipedType = 'ip';
+        }
+      } else if (sourceNode.data.kind === 'domain') {
+        const candidate = (
+          sourceNode.data.lastCheckedDomain || sourceNode.data.domainInput
+        ).trim();
+        if (candidate) {
+          pipedIndicator = candidate;
+          pipedType = 'domain';
+        }
+      } else if (sourceNode.data.kind === 'whois') {
+        const candidate = (
+          sourceNode.data.lastResult?.domain || sourceNode.data.domainInput
+        ).trim();
+        if (candidate) {
+          pipedIndicator = candidate;
+          pipedType = 'domain';
+        }
+      } else if (sourceNode.data.kind === 'search') {
+        const firstUrl = sourceNode.data.results[0]?.url?.trim();
+        const domain = firstUrl ? extractDomainFromSearchUrl(firstUrl) : null;
+        if (domain) {
+          pipedIndicator = domain;
+          pipedType = 'domain';
+        }
+      } else if (sourceNode.data.kind === 'text') {
+        const resolvedIp = resolveEntityForTargetKind({
+          extracted: sourceNode.data.extracted,
+          selectedByCategory: sourceNode.data.selectedByCategory,
+          targetKind: 'ipIntel',
+        });
+        const resolvedDomain = resolveEntityForTargetKind({
+          extracted: sourceNode.data.extracted,
+          selectedByCategory: sourceNode.data.selectedByCategory,
+          targetKind: 'domain',
+        });
+        if (resolvedIp?.value && isValidIpv4Indicator(resolvedIp.value)) {
+          pipedIndicator = resolvedIp.value;
+          pipedType = 'ip';
+        } else if (resolvedDomain?.value) {
+          pipedIndicator = resolvedDomain.value;
+          pipedType = 'domain';
+        }
+      }
+
+      if (pipedIndicator) {
+        const finalIndicator = pipedIndicator;
+        const finalType = pipedType;
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 'threatIntel') {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              indicatorInput: finalIndicator,
+              indicatorType: finalType,
+            } satisfies ThreatIntelNodeData,
+          };
+        });
+        pendingThreatPipeTargetId = targetNode.id;
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingThreatPipeTargetId) {
+      void get().runThreatIntelForNode(pendingThreatPipeTargetId);
+    }
 
     if (pendingWhoisPipeTargetId) {
       void get().runWhoisLookupForNode(pendingWhoisPipeTargetId);
@@ -2030,6 +2133,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addWhoisNode: (position) => {
     get().deployNode('whoisNode', position);
+  },
+
+  addThreatIntelNode: (position) => {
+    get().deployNode('threatIntelNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -2608,6 +2715,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies WhoisNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateThreatIntelNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'threatIntel') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies ThreatIntelNodeData,
         };
       }),
     }));
@@ -5173,6 +5295,131 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingWhoisRiskIds: {
           ...s.analyzingWhoisRiskIds,
           [whoisNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runThreatIntelForNode: async (threatIntelNodeId) => {
+    const threatNode = get().nodes.find((n) => n.id === threatIntelNodeId);
+    if (!threatNode || threatNode.data.kind !== 'threatIntel') {
+      return { ok: false, error: 'ThreatIntelNode not found.' };
+    }
+
+    const sanitized = sanitizeThreatIndicator(
+      threatNode.data.indicatorInput,
+      threatNode.data.indicatorType,
+    );
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      checkingThreatIntelIds: {
+        ...s.checkingThreatIntelIds,
+        [threatIntelNodeId]: true,
+      },
+    }));
+
+    try {
+      const result = await runBackendThreatIntel({
+        indicator: sanitized.indicator,
+        type: sanitized.type,
+      });
+
+      get().updateThreatIntelNodeData(threatIntelNodeId, {
+        indicatorInput: result.indicator,
+        indicatorType: result.type,
+        lastResult: result,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'AlienVault OTX reputation check failed.',
+      };
+    } finally {
+      set((s) => ({
+        checkingThreatIntelIds: {
+          ...s.checkingThreatIntelIds,
+          [threatIntelNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeThreatContextForNode: async (threatIntelNodeId) => {
+    const threatNode = get().nodes.find((n) => n.id === threatIntelNodeId);
+    if (!threatNode || threatNode.data.kind !== 'threatIntel') {
+      return { ok: false, error: 'ThreatIntelNode not found.' };
+    }
+
+    if (!threatNode.data.lastResult) {
+      return {
+        ok: false,
+        error: 'Check indicator reputation first before analyzing threat context.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingThreatContextIds: {
+        ...s.analyzingThreatContextIds,
+        [threatIntelNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildThreatContextPrompt(threatNode.data.lastResult);
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a cyber threat intelligence (CTI) analyst specializing in indicator reputation, malware families, botnets, C2 infrastructure, and phishing campaigns. Provide an objective, concise risk assessment based strictly on the provided AlienVault OTX data.',
+        promptText,
+        images: [],
+      });
+
+      get().updateThreatIntelNodeData(threatIntelNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze threat context.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingThreatContextIds: {
+          ...s.analyzingThreatContextIds,
+          [threatIntelNodeId]: false,
         },
       }));
     }

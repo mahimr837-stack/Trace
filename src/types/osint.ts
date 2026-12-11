@@ -39,6 +39,10 @@ import type {
 } from '../utils/emailIntel';
 import type { WebSearchResult } from '../utils/webSearch';
 import type { WhoisLookupResult } from '../utils/whoisIntel';
+import type {
+  ThreatIndicatorType,
+  ThreatIntelResult,
+} from '../utils/threatIntel';
 
 export interface OsintProject {
   id: string;
@@ -415,6 +419,16 @@ export interface WhoisNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface ThreatIntelNodeData {
+  kind: 'threatIntel';
+  title: string;
+  indicatorInput: string;
+  indicatorType: ThreatIndicatorType;
+  lastResult: ThreatIntelResult | null;
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -451,7 +465,8 @@ export type OsintNodeData =
   | BlueskyNodeData
   | EmailNodeData
   | SearchNodeData
-  | WhoisNodeData;
+  | WhoisNodeData
+  | ThreatIntelNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -490,7 +505,8 @@ export type DeployableOsintNodeType =
   | 'blueskyNode'
   | 'emailNode'
   | 'searchNode'
-  | 'whoisNode';
+  | 'whoisNode'
+  | 'threatIntelNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

@@ -54,6 +54,7 @@ const DEFAULT_DIMENSIONS_BY_TYPE: Record<string, NodeDimensions> = {
   emailNode: { width: 340, height: 460 },
   searchNode: { width: 360, height: 440 },
   whoisNode: { width: 350, height: 440 },
+  threatIntelNode: { width: 350, height: 460 },
 };
 
 const FALLBACK_NODE_DIMENSIONS: NodeDimensions = {
