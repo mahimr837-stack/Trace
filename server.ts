@@ -133,6 +133,12 @@ import {
   sanitizeThreatIndicator,
   ThreatIntelError,
 } from './src/utils/threatIntel';
+import {
+  DocMetaError,
+  MAX_DOC_META_BYTES,
+  sanitizeDocMetaUrl,
+} from './src/utils/docMeta';
+import { downloadAndExtractDocMeta } from './src/utils/docMetaParser';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2568,6 +2574,45 @@ export async function startServer() {
           ? error.message
           : 'Threat intelligence lookup failed.';
       console.error(`[api] POST /api/osint/threat-intel failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Document Forensics & PDF Metadata Extraction endpoint
+  app.post('/api/osint/doc-meta', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { url?: unknown };
+    const sanitized = sanitizeDocMetaUrl(body.url);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_URL',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/doc-meta received (url=${sanitized.url.slice(0, 140)})`,
+    );
+
+    try {
+      const metadata = await downloadAndExtractDocMeta({
+        url: sanitized.url,
+        maxBytes: MAX_DOC_META_BYTES,
+        timeoutMs: 15_000,
+      });
+      console.log(
+        `[api] POST /api/osint/doc-meta succeeded (bytes=${metadata.fileSizeBytes}, pages=${metadata.pageCount ?? 'n/a'}, author=${metadata.author ?? 'n/a'})`,
+      );
+      res.json(metadata);
+    } catch (error) {
+      const status = error instanceof DocMetaError ? error.status : 500;
+      const code =
+        error instanceof DocMetaError ? error.code : 'DOC_META_FAILED';
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Document metadata extraction failed.';
+      console.error(`[api] POST /api/osint/doc-meta failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

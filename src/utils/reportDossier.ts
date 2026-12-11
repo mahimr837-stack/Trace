@@ -523,6 +523,28 @@ function summarizeNodeForDossier(
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 'docMeta':
+      return {
+        ...base,
+        vector: 'Document Forensics (PDF Metadata)',
+        inputs: {
+          url: node.data.lastResult?.url || node.data.urlInput || null,
+        },
+        results: node.data.lastResult
+          ? {
+              fileName: node.data.lastResult.fileName,
+              fileSizeBytes: node.data.lastResult.fileSizeBytes,
+              pageCount: node.data.lastResult.pageCount,
+              author: node.data.lastResult.author,
+              creator: node.data.lastResult.creator,
+              producer: node.data.lastResult.producer,
+              creationDate: node.data.lastResult.creationDate,
+              modDate: node.data.lastResult.modDate,
+              title: node.data.lastResult.title,
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
     default:
       return {
         ...base,

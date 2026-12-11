@@ -59,6 +59,7 @@ import type {
   SearchNodeData,
   WhoisNodeData,
   ThreatIntelNodeData,
+  DocMetaNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -224,6 +225,12 @@ import {
   sanitizeThreatIndicator,
   type ThreatIndicatorType,
 } from '../utils/threatIntel';
+import {
+  buildDocOpsecPrompt,
+  pickDocumentUrlFromSearchResults,
+  runBackendDocMeta,
+  sanitizeDocMetaUrl,
+} from '../utils/docMeta';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -572,6 +579,8 @@ interface CanvasState {
   analyzingWhoisRiskIds: Record<string, boolean>;
   checkingThreatIntelIds: Record<string, boolean>;
   analyzingThreatContextIds: Record<string, boolean>;
+  extractingDocMetaIds: Record<string, boolean>;
+  analyzingDocContextIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -644,6 +653,7 @@ interface CanvasState {
   addSearchNode: (position?: { x: number; y: number }) => void;
   addWhoisNode: (position?: { x: number; y: number }) => void;
   addThreatIntelNode: (position?: { x: number; y: number }) => void;
+  addDocMetaNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -685,6 +695,10 @@ interface CanvasState {
   updateThreatIntelNodeData: (
     nodeId: string,
     patch: Partial<ThreatIntelNodeData>,
+  ) => void;
+  updateDocMetaNodeData: (
+    nodeId: string,
+    patch: Partial<DocMetaNodeData>,
   ) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
@@ -812,6 +826,12 @@ interface CanvasState {
   analyzeThreatContextForNode: (
     threatIntelNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runDocMetaForNode: (
+    docMetaNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeDocContextForNode: (
+    docMetaNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -885,6 +905,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingWhoisRiskIds: {},
   checkingThreatIntelIds: {},
   analyzingThreatContextIds: {},
+  extractingDocMetaIds: {},
+  analyzingDocContextIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1924,11 +1946,55 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    let pendingDocMetaPipeTargetId: string | null = null;
+    if (sourceNode && targetNode && targetNode.data.kind === 'docMeta') {
+      let pipedUrl: string | null = null;
+
+      if (sourceNode.data.kind === 'search') {
+        pipedUrl = pickDocumentUrlFromSearchResults(
+          sourceNode.data.results.map((r) => r.url),
+        );
+      } else if (sourceNode.data.kind === 'web') {
+        const candidate = (
+          sourceNode.data.lastResult?.url || sourceNode.data.urlInput
+        ).trim();
+        if (candidate) pipedUrl = candidate;
+      } else if (sourceNode.data.kind === 'text') {
+        const selectedUrl = sourceNode.data.selectedByCategory?.urls;
+        pipedUrl =
+          selectedUrl ||
+          pickDocumentUrlFromSearchResults(
+            sourceNode.data.extracted?.urls ?? [],
+          );
+      }
+
+      if (pipedUrl) {
+        const finalUrl = pipedUrl;
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 'docMeta') {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              urlInput: finalUrl,
+            } satisfies DocMetaNodeData,
+          };
+        });
+        pendingDocMetaPipeTargetId = targetNode.id;
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingDocMetaPipeTargetId) {
+      void get().runDocMetaForNode(pendingDocMetaPipeTargetId);
+    }
 
     if (pendingThreatPipeTargetId) {
       void get().runThreatIntelForNode(pendingThreatPipeTargetId);
@@ -2137,6 +2203,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addThreatIntelNode: (position) => {
     get().deployNode('threatIntelNode', position);
+  },
+
+  addDocMetaNode: (position) => {
+    get().deployNode('docMetaNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -2730,6 +2800,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies ThreatIntelNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateDocMetaNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'docMeta') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies DocMetaNodeData,
         };
       }),
     }));
@@ -5420,6 +5505,122 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingThreatContextIds: {
           ...s.analyzingThreatContextIds,
           [threatIntelNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runDocMetaForNode: async (docMetaNodeId) => {
+    const docNode = get().nodes.find((n) => n.id === docMetaNodeId);
+    if (!docNode || docNode.data.kind !== 'docMeta') {
+      return { ok: false, error: 'DocMetaNode not found.' };
+    }
+
+    const sanitized = sanitizeDocMetaUrl(docNode.data.urlInput);
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      extractingDocMetaIds: {
+        ...s.extractingDocMetaIds,
+        [docMetaNodeId]: true,
+      },
+    }));
+
+    try {
+      const result = await runBackendDocMeta({ url: sanitized.url });
+      get().updateDocMetaNodeData(docMetaNodeId, {
+        urlInput: result.url,
+        lastResult: result,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Document metadata extraction failed.',
+      };
+    } finally {
+      set((s) => ({
+        extractingDocMetaIds: {
+          ...s.extractingDocMetaIds,
+          [docMetaNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeDocContextForNode: async (docMetaNodeId) => {
+    const docNode = get().nodes.find((n) => n.id === docMetaNodeId);
+    if (!docNode || docNode.data.kind !== 'docMeta') {
+      return { ok: false, error: 'DocMetaNode not found.' };
+    }
+
+    if (!docNode.data.lastResult) {
+      return {
+        ok: false,
+        error: 'Extract document metadata first before analyzing OPSEC context.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingDocContextIds: {
+        ...s.analyzingDocContextIds,
+        [docMetaNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildDocOpsecPrompt(docNode.data.lastResult);
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are an OSINT document forensics and OPSEC analyst. Examine PDF/document metadata objectively to surface author identity leaks, software/environment fingerprints, and creation/modification timeline anomalies.',
+        promptText,
+        images: [],
+      });
+
+      get().updateDocMetaNodeData(docMetaNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze document context.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingDocContextIds: {
+          ...s.analyzingDocContextIds,
+          [docMetaNodeId]: false,
         },
       }));
     }

@@ -55,6 +55,7 @@ const DEFAULT_DIMENSIONS_BY_TYPE: Record<string, NodeDimensions> = {
   searchNode: { width: 360, height: 440 },
   whoisNode: { width: 350, height: 440 },
   threatIntelNode: { width: 350, height: 460 },
+  docMetaNode: { width: 350, height: 440 },
 };
 
 const FALLBACK_NODE_DIMENSIONS: NodeDimensions = {
