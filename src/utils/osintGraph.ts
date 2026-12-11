@@ -47,6 +47,7 @@ import type {
   FaviconNodeData,
   TakeoverNodeData,
   CveNodeData,
+  S3NodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -99,6 +100,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'faviconNode',
   'takeoverNode',
   'cveNode',
+  's3Node',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -912,6 +914,25 @@ export function createOsintNode(params: {
         } satisfies CveNodeData,
       };
     }
+    case 's3Node': {
+      const count = existingNodes.filter((n) => n.type === 's3Node').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `s3-${index}`,
+        type: 's3Node',
+        position: explicitPosition ?? { x: 880, y: 620 + offset },
+        data: {
+          kind: 's3',
+          title: `S3 Scanner ${index}`,
+          targetInput: '',
+          sanitizedTarget: null,
+          hasScanned: false,
+          results: [],
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies S3NodeData,
+      };
+    }
   }
 }
 
@@ -989,6 +1010,8 @@ export const HANDLE_IDS = {
   TAKEOVER_OUT: 'takeover-out',
   CVE_IN: 'cve-in',
   CVE_OUT: 'cve-out',
+  S3_IN: 's3-in',
+  S3_OUT: 's3-out',
 } as const;
 
 /**
@@ -1256,6 +1279,8 @@ export function isValidOsintConnection(
   const targetIsTakeover = targetNode.type === 'takeoverNode';
   const sourceIsCve = sourceNode.type === 'cveNode';
   const targetIsCve = targetNode.type === 'cveNode';
+  const sourceIsS3 = sourceNode.type === 's3Node';
+  const targetIsS3 = targetNode.type === 's3Node';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -2736,6 +2761,48 @@ export function isValidOsintConnection(
       !connection.targetHandle ||
       connection.targetHandle === HANDLE_IDS.RESULT_IN;
     return fromCveOut && toResultIn;
+  }
+
+  // DomainNode / TextNode / SearchNode / WebNode / WhoisNode -> S3Node (S3_IN)
+  if (
+    (sourceIsDomain ||
+      sourceIsText ||
+      sourceIsSearch ||
+      sourceIsWeb ||
+      sourceIsWhois) &&
+    targetIsS3
+  ) {
+    const expectedOut = sourceIsDomain
+      ? HANDLE_IDS.DOMAIN_OUT
+      : sourceIsText
+        ? HANDLE_IDS.TEXT_OUT
+        : sourceIsSearch
+          ? HANDLE_IDS.SEARCH_OUT
+          : sourceIsWeb
+            ? HANDLE_IDS.WEB_OUT
+            : HANDLE_IDS.WHOIS_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toS3In =
+      !connection.targetHandle || connection.targetHandle === HANDLE_IDS.S3_IN;
+    return fromSourceOut && toS3In;
+  }
+
+  // S3Node (S3_OUT) -> ChatNode / ResultNode
+  if (sourceIsS3 && (targetIsChat || targetIsResult)) {
+    const fromS3Out =
+      !connection.sourceHandle || connection.sourceHandle === HANDLE_IDS.S3_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromS3Out && toChatPort;
+    }
+    const toResultIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.RESULT_IN;
+    return fromS3Out && toResultIn;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

@@ -61,6 +61,7 @@ const DEFAULT_DIMENSIONS_BY_TYPE: Record<string, NodeDimensions> = {
   faviconNode: { width: 340, height: 400 },
   takeoverNode: { width: 350, height: 460 },
   cveNode: { width: 360, height: 480 },
+  s3Node: { width: 350, height: 460 },
 };
 
 const FALLBACK_NODE_DIMENSIONS: NodeDimensions = {

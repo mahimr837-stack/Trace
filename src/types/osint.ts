@@ -49,6 +49,7 @@ import type { PasteSearchResult } from '../utils/pasteIntel';
 import type { FaviconHashResult } from '../utils/faviconHash';
 import type { TakeoverCheckResult } from '../utils/takeoverCheck';
 import type { CveRecord } from '../utils/cveSearch';
+import type { S3BucketFinding } from '../utils/s3Scan';
 
 export interface OsintProject {
   id: string;
@@ -489,6 +490,17 @@ export interface CveNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface S3NodeData {
+  kind: 's3';
+  title: string;
+  targetInput: string;
+  sanitizedTarget?: string | null;
+  hasScanned?: boolean;
+  results: S3BucketFinding[];
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -532,7 +544,8 @@ export type OsintNodeData =
   | PasteNodeData
   | FaviconNodeData
   | TakeoverNodeData
-  | CveNodeData;
+  | CveNodeData
+  | S3NodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -578,7 +591,8 @@ export type DeployableOsintNodeType =
   | 'pasteNode'
   | 'faviconNode'
   | 'takeoverNode'
-  | 'cveNode';
+  | 'cveNode'
+  | 's3Node';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

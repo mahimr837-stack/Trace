@@ -22,6 +22,7 @@ import {
   Bug,
   Camera,
   Clipboard,
+  Cloud,
   Code,
   Compass,
   Download,
@@ -105,6 +106,7 @@ import { PasteNode } from './components/nodes/PasteNode';
 import { FaviconNode } from './components/nodes/FaviconNode';
 import { TakeoverNode } from './components/nodes/TakeoverNode';
 import { CveNode } from './components/nodes/CveNode';
+import { S3Node } from './components/nodes/S3Node';
 import { Dashboard } from './components/Dashboard';
 import { GlobalSettingsModal } from './components/GlobalSettingsModal';
 import { RedBezierEdge } from './components/edges/RedBezierEdge';
@@ -171,6 +173,7 @@ const nodeTypes: NodeTypes = {
   faviconNode: FaviconNode,
   takeoverNode: TakeoverNode,
   cveNode: CveNode,
+  s3Node: S3Node,
 };
 
 const edgeTypes: EdgeTypes = {
@@ -1081,6 +1084,22 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
 
             <button
               type="button"
+              draggable
+              onDragStart={(e) => handleToolbarNodeDragStart(e, 's3Node')}
+              onDragEnd={handleToolbarNodeDragEnd}
+              onClick={() => deployNode('s3Node')}
+              aria-label="Add S3 Bucket Scanner Node"
+              data-testid="add-s3-node-btn"
+              data-node-type="s3Node"
+              title="Click to add or drag onto canvas"
+              className="inline-flex cursor-grab select-none items-center gap-1 rounded-lg px-1 py-1.5 text-[11px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100 hover:text-neutral-900 active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 whitespace-nowrap shrink-0"
+            >
+              <Cloud className="h-3 w-3 text-[#ff4d4d] pointer-events-none" />
+              <span className="pointer-events-none">S3 Scan</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => fitView({ padding: 0.22, duration: 280 })}
               aria-label="Fit canvas to nodes"
               title="Fit canvas to nodes"
@@ -1239,7 +1258,8 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
               node.type === 'pasteNode' ||
               node.type === 'faviconNode' ||
               node.type === 'takeoverNode' ||
-              node.type === 'cveNode'
+              node.type === 'cveNode' ||
+              node.type === 's3Node'
             ) {
               return '#525252';
             }

@@ -65,6 +65,7 @@ import type {
   FaviconNodeData,
   TakeoverNodeData,
   CveNodeData,
+  S3NodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -260,6 +261,11 @@ import {
   runBackendCveSearch,
   sanitizeCveQuery,
 } from '../utils/cveSearch';
+import {
+  buildS3PosturePrompt,
+  runBackendS3Scan,
+  sanitizeS3Target,
+} from '../utils/s3Scan';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -619,6 +625,8 @@ interface CanvasState {
   analyzingTakeoverImpactIds: Record<string, boolean>;
   searchingCveIds: Record<string, boolean>;
   analyzingCveIds: Record<string, boolean>;
+  scanningS3Ids: Record<string, boolean>;
+  analyzingS3PostureIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -697,6 +705,7 @@ interface CanvasState {
   addFaviconNode: (position?: { x: number; y: number }) => void;
   addTakeoverNode: (position?: { x: number; y: number }) => void;
   addCveNode: (position?: { x: number; y: number }) => void;
+  addS3Node: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -760,6 +769,7 @@ interface CanvasState {
     patch: Partial<TakeoverNodeData>,
   ) => void;
   updateCveNodeData: (nodeId: string, patch: Partial<CveNodeData>) => void;
+  updateS3NodeData: (nodeId: string, patch: Partial<S3NodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -919,6 +929,12 @@ interface CanvasState {
   analyzeCveRiskForNode: (
     cveNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runS3ScanForNode: (
+    s3NodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeS3PostureForNode: (
+    s3NodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -1003,6 +1019,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingTakeoverImpactIds: {},
   searchingCveIds: {},
   analyzingCveIds: {},
+  scanningS3Ids: {},
+  analyzingS3PostureIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -2341,11 +2359,64 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    let pendingS3PipeTargetId: string | null = null;
+    if (sourceNode && targetNode && targetNode.data.kind === 's3') {
+      let pipedTarget: string | null = null;
+
+      if (sourceNode.data.kind === 'domain') {
+        pipedTarget =
+          (
+            sourceNode.data.lastCheckedDomain || sourceNode.data.domainInput
+          ).trim() || null;
+      } else if (sourceNode.data.kind === 'text') {
+        const resolved = resolveEntityForTargetKind({
+          extracted: sourceNode.data.extracted,
+          selectedByCategory: sourceNode.data.selectedByCategory,
+          targetKind: 'domain',
+        });
+        pipedTarget = resolved?.value ?? null;
+      } else if (sourceNode.data.kind === 'whois') {
+        pipedTarget =
+          (
+            sourceNode.data.lastResult?.domain || sourceNode.data.domainInput
+          ).trim() || null;
+      } else if (sourceNode.data.kind === 'web') {
+        const rawUrl = (
+          sourceNode.data.lastResult?.url || sourceNode.data.urlInput
+        ).trim();
+        pipedTarget = rawUrl ? extractDomainFromSearchUrl(rawUrl) : null;
+      } else if (sourceNode.data.kind === 'search') {
+        const firstUrl = sourceNode.data.results[0]?.url?.trim();
+        pipedTarget = firstUrl ? extractDomainFromSearchUrl(firstUrl) : null;
+      }
+
+      if (pipedTarget) {
+        const finalTarget = pipedTarget;
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 's3') {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              targetInput: finalTarget,
+            } satisfies S3NodeData,
+          };
+        });
+        pendingS3PipeTargetId = targetNode.id;
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingS3PipeTargetId) {
+      void get().runS3ScanForNode(pendingS3PipeTargetId);
+    }
 
     if (pendingCvePipeTargetId) {
       void get().runCveSearchForNode(pendingCvePipeTargetId);
@@ -2602,6 +2673,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addCveNode: (position) => {
     get().deployNode('cveNode', position);
+  },
+
+  addS3Node: (position) => {
+    get().deployNode('s3Node', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -3285,6 +3360,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies CveNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateS3NodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 's3') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies S3NodeData,
         };
       }),
     }));
@@ -6606,6 +6696,124 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingCveIds: {
           ...s.analyzingCveIds,
           [cveNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runS3ScanForNode: async (s3NodeId) => {
+    const s3Node = get().nodes.find((n) => n.id === s3NodeId);
+    if (!s3Node || s3Node.data.kind !== 's3') {
+      return { ok: false, error: 'S3Node not found.' };
+    }
+
+    const sanitized = sanitizeS3Target(s3Node.data.targetInput);
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      scanningS3Ids: {
+        ...s.scanningS3Ids,
+        [s3NodeId]: true,
+      },
+    }));
+
+    try {
+      const results = await runBackendS3Scan({ target: sanitized.target });
+      get().updateS3NodeData(s3NodeId, {
+        sanitizedTarget: sanitized.target,
+        hasScanned: true,
+        results,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error ? error.message : 'S3 bucket scan failed.',
+      };
+    } finally {
+      set((s) => ({
+        scanningS3Ids: {
+          ...s.scanningS3Ids,
+          [s3NodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeS3PostureForNode: async (s3NodeId) => {
+    const s3Node = get().nodes.find((n) => n.id === s3NodeId);
+    if (!s3Node || s3Node.data.kind !== 's3') {
+      return { ok: false, error: 'S3Node not found.' };
+    }
+
+    if (!s3Node.data.hasScanned) {
+      return {
+        ok: false,
+        error: 'Scan S3 buckets first before analyzing cloud security posture.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingS3PostureIds: {
+        ...s.analyzingS3PostureIds,
+        [s3NodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildS3PosturePrompt({
+        target: s3Node.data.sanitizedTarget || s3Node.data.targetInput,
+        buckets: s3Node.data.results,
+      });
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a defensive cloud security architect specializing in AWS S3 configuration, public exposure remediation, and infrastructure naming OPSEC. Assess cloud security posture objectively and provide clear remediation steps.',
+        promptText,
+        images: [],
+      });
+
+      get().updateS3NodeData(s3NodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze cloud security posture.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingS3PostureIds: {
+          ...s.analyzingS3PostureIds,
+          [s3NodeId]: false,
         },
       }));
     }

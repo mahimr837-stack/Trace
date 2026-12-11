@@ -168,6 +168,12 @@ import {
   runNvdCveSearch,
   sanitizeCveQuery,
 } from './src/utils/cveSearch';
+import {
+  runS3BucketScan,
+  S3_REQUEST_TIMEOUT_MS,
+  S3ScanError,
+  sanitizeS3Target,
+} from './src/utils/s3Scan';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2835,6 +2841,42 @@ export async function startServer() {
       const message =
         error instanceof Error ? error.message : 'NIST NVD CVE search failed.';
       console.error(`[api] POST /api/osint/cve-search failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Cloud Infrastructure Intelligence — AWS S3 Bucket Scanner endpoint
+  app.post('/api/osint/s3-scan', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { target?: unknown };
+    const sanitized = sanitizeS3Target(body.target);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_TARGET',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/s3-scan received (target=${sanitized.target})`,
+    );
+
+    try {
+      const { buckets } = await runS3BucketScan({
+        target: sanitized.target,
+        timeoutMs: S3_REQUEST_TIMEOUT_MS,
+      });
+      console.log(
+        `[api] POST /api/osint/s3-scan succeeded (target=${sanitized.target}, found=${buckets.length})`,
+      );
+      res.json(buckets);
+    } catch (error) {
+      const status = error instanceof S3ScanError ? error.status : 500;
+      const code =
+        error instanceof S3ScanError ? error.code : 'S3_SCAN_FAILED';
+      const message =
+        error instanceof Error ? error.message : 'S3 bucket scan failed.';
+      console.error(`[api] POST /api/osint/s3-scan failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

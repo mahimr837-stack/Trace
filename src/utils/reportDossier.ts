@@ -636,6 +636,23 @@ function summarizeNodeForDossier(
         },
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 's3':
+      return {
+        ...base,
+        vector: 'Cloud Infrastructure (AWS S3)',
+        inputs: {
+          target: node.data.sanitizedTarget || node.data.targetInput || null,
+        },
+        results: {
+          bucketCount: node.data.results.length,
+          buckets: node.data.results.map((b) => ({
+            bucketName: b.bucketName,
+            url: b.url,
+            status: b.status,
+          })),
+        },
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
     default:
       return {
         ...base,
