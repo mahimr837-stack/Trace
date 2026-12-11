@@ -8,6 +8,27 @@ export interface ExtractedGpsMetadata {
   googleMapsUrl: string;
 }
 
+export interface ImageMetadataCategories {
+  EXIF: Record<string, string>;
+  XMP: Record<string, string>;
+  IPTC: Record<string, string>;
+  ICC: Record<string, string>;
+  Thumbnail: Record<string, string>;
+}
+
+export interface ExtractedXmpHighlights {
+  creator: string | null;
+  creatorTool: string | null;
+  history: string | null;
+}
+
+export interface ExtractedIptcHighlights {
+  headline: string | null;
+  copyright: string | null;
+  creator: string | null;
+  location: string | null;
+}
+
 export interface ExtractedImageMetadata {
   gps: ExtractedGpsMetadata | null;
   timestamp: string | null;
@@ -17,12 +38,31 @@ export interface ExtractedImageMetadata {
   software: string | null;
   dimensions: string | null;
   fileType: string | null;
+  categories: ImageMetadataCategories;
+  xmp: ExtractedXmpHighlights;
+  iptc: ExtractedIptcHighlights;
   rawTags: Record<string, string>;
   tagCount: number;
 }
 
 function readTagDescription(tag: unknown): string | null {
-  if (!tag || typeof tag !== 'object') return null;
+  if (tag === null || tag === undefined) return null;
+  if (typeof tag === 'string') {
+    const trimmed = tag.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (typeof tag === 'number' && Number.isFinite(tag)) {
+    return String(tag);
+  }
+  if (Array.isArray(tag)) {
+    const parts = tag
+      .map((item) => readTagDescription(item))
+      .filter((v): v is string => Boolean(v));
+    if (parts.length > 0) return parts.join(', ');
+    return null;
+  }
+  if (typeof tag !== 'object') return null;
+
   const rec = tag as { description?: unknown; value?: unknown };
   if (typeof rec.description === 'string' && rec.description.trim()) {
     return rec.description.trim();
@@ -36,7 +76,53 @@ function readTagDescription(tag: unknown): string | null {
   if (typeof rec.value === 'number' && Number.isFinite(rec.value)) {
     return String(rec.value);
   }
+  if (Array.isArray(rec.value)) {
+    const nested = rec.value
+      .map((item) => readTagDescription(item))
+      .filter((v): v is string => Boolean(v));
+    if (nested.length > 0) return nested.join(', ');
+  }
   return null;
+}
+
+/**
+ * Formats XMP `History` (xmpMM:History) entries into a concise, readable summary
+ * of editing software agents, actions, and timestamps.
+ */
+function readXmpHistory(tag: unknown): string | null {
+  if (!tag || typeof tag !== 'object') return readTagDescription(tag);
+
+  const rec = tag as { value?: unknown; description?: unknown };
+  const rawList = Array.isArray(rec.value) ? rec.value : null;
+
+  if (rawList && rawList.length > 0) {
+    const summaries: string[] = [];
+    for (const item of rawList.slice(0, 8)) {
+      if (!item || typeof item !== 'object') continue;
+      const entryObj =
+        'value' in (item as Record<string, unknown>) &&
+        typeof (item as { value?: unknown }).value === 'object' &&
+        (item as { value?: unknown }).value !== null
+          ? ((item as { value: Record<string, unknown> }).value)
+          : (item as Record<string, unknown>);
+
+      const action = readTagDescription(entryObj.action);
+      const softwareAgent = readTagDescription(entryObj.softwareAgent);
+      const when = readTagDescription(entryObj.when);
+
+      const parts = [action, softwareAgent, when].filter(Boolean);
+      if (parts.length > 0) {
+        summaries.push(parts.join(' · '));
+      }
+    }
+    if (summaries.length > 0) {
+      return summaries.join(' | ');
+    }
+  }
+
+  const desc = readTagDescription(rec.description ?? tag);
+  if (!desc) return null;
+  return desc.length > 240 ? `${desc.slice(0, 237)}...` : desc;
 }
 
 const SKIPPED_TAG_NAMES = new Set([
@@ -50,42 +136,92 @@ const SKIPPED_TAG_NAMES = new Set([
   'PrintIM',
   'image',
   'base64',
+  'raw',
 ]);
 
-function collectRawTags(tags: ExpandedTags): Record<string, string> {
-  const raw: Record<string, string> = {};
-  const sections: Array<[string, unknown]> = [
-    ['EXIF', tags.exif],
-    ['GPS', tags.gps],
-    ['File', tags.file],
-    ['PNG', tags.pngFile],
-    ['XMP', tags.xmp],
-    ['IPTC', tags.iptc],
-  ];
+function isSafeDisplayText(text: string, maxLen = 240): boolean {
+  if (!text || text.length > maxLen) return false;
+  if (/[\x00-\x08\x0E-\x1F]/.test(text)) return false;
+  return true;
+}
 
-  for (const [sectionName, group] of sections) {
-    if (!group || typeof group !== 'object') continue;
-    for (const [key, val] of Object.entries(group as Record<string, unknown>)) {
-      if (SKIPPED_TAG_NAMES.has(key)) continue;
-      if (sectionName === 'GPS' && (typeof val === 'number' || typeof val === 'string')) {
-        raw[`GPS.${key}`] = String(val);
-        continue;
-      }
-      const desc = readTagDescription(val);
-      if (!desc) continue;
-      // Avoid dumping huge binary/XML strings into the UI
-      if (desc.length > 240) continue;
-      // Skip non-printable binary gibberish
-      if (/[\x00-\x08\x0E-\x1F]/.test(desc)) continue;
-      raw[`${sectionName}.${key}`] = desc;
-    }
+function collectSectionMap(
+  group: unknown,
+  options?: { maxLen?: number; customReader?: (key: string, val: unknown) => string | null },
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!group || typeof group !== 'object') return out;
+  const maxLen = options?.maxLen ?? 240;
+
+  for (const [key, val] of Object.entries(group as Record<string, unknown>)) {
+    if (SKIPPED_TAG_NAMES.has(key)) continue;
+    const desc = options?.customReader
+      ? options.customReader(key, val)
+      : readTagDescription(val);
+    if (!desc) continue;
+    if (!isSafeDisplayText(desc, maxLen)) continue;
+    out[key] = desc;
+  }
+  return out;
+}
+
+function collectThumbnailMap(thumbnailGroup: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!thumbnailGroup || typeof thumbnailGroup !== 'object') return out;
+
+  const rec = thumbnailGroup as Record<string, unknown>;
+  if (typeof rec.type === 'string' && rec.type.trim()) {
+    out.Type = rec.type.trim();
+  }
+  if (rec.image instanceof ArrayBuffer) {
+    out.SizeBytes = String(rec.image.byteLength);
+  } else if (ArrayBuffer.isView(rec.image)) {
+    out.SizeBytes = String(rec.image.byteLength);
   }
 
-  return raw;
+  for (const [key, val] of Object.entries(rec)) {
+    if (SKIPPED_TAG_NAMES.has(key) || key === 'type') continue;
+    const desc = readTagDescription(val);
+    if (desc && isSafeDisplayText(desc, 160)) {
+      out[key] = desc;
+    }
+  }
+  return out;
+}
+
+function lookupCaseInsensitive(
+  group: unknown,
+  candidateKeys: string[],
+): unknown {
+  if (!group || typeof group !== 'object') return undefined;
+  const rec = group as Record<string, unknown>;
+  for (const key of candidateKeys) {
+    if (key in rec && rec[key] !== undefined) return rec[key];
+  }
+  const lowerMap = new Map<string, unknown>();
+  for (const [k, v] of Object.entries(rec)) {
+    lowerMap.set(k.toLowerCase(), v);
+  }
+  for (const key of candidateKeys) {
+    const found = lowerMap.get(key.toLowerCase());
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+function createEmptyCategories(): ImageMetadataCategories {
+  return {
+    EXIF: {},
+    XMP: {},
+    IPTC: {},
+    ICC: {},
+    Thumbnail: {},
+  };
 }
 
 /**
- * Parses EXIF, GPS, XMP, IPTC, and file header metadata from raw image bytes using ExifReader.
+ * Deep forensic metadata parser extracting categorized EXIF, XMP, IPTC, ICC,
+ * Thumbnail, GPS, and file chunk metadata from raw image bytes using ExifReader.
  */
 export function extractImageMetadataFromBuffer(
   input: ArrayBuffer | Uint8Array | Buffer,
@@ -97,33 +233,11 @@ export function extractImageMetadataFromBuffer(
     tags = {};
   }
 
-  const deviceMake = readTagDescription(tags.exif?.Make);
-  const deviceModel = readTagDescription(tags.exif?.Model);
-  const deviceLabel =
-    deviceMake && deviceModel
-      ? deviceModel.toLowerCase().startsWith(deviceMake.toLowerCase())
-        ? deviceModel
-        : `${deviceMake} ${deviceModel}`
-      : deviceModel ?? deviceMake ?? null;
+  const expandedAny = tags as unknown as Record<string, unknown>;
+  const categories = createEmptyCategories();
 
-  const timestamp =
-    readTagDescription(tags.exif?.DateTimeOriginal) ??
-    readTagDescription(tags.exif?.CreateDate) ??
-    readTagDescription(tags.exif?.DateTimeDigitized) ??
-    readTagDescription(tags.exif?.DateTime) ??
-    readTagDescription(tags.xmp?.CreateDate) ??
-    readTagDescription(tags.xmp?.ModifyDate) ??
-    null;
-
-  const software =
-    readTagDescription(tags.exif?.Software) ??
-    readTagDescription(tags.xmp?.CreatorTool) ??
-    readTagDescription(
-      (tags as unknown as { pngText?: Record<string, unknown> }).pngText
-        ?.Software,
-    ) ??
-    null;
-
+  // 1. EXIF + GPS
+  const exifTags = collectSectionMap(tags.exif);
   const lat = tags.gps?.Latitude;
   const lng = tags.gps?.Longitude;
   const alt = tags.gps?.Altitude;
@@ -150,6 +264,113 @@ export function extractImageMetadataFromBuffer(
       }
     : null;
 
+  if (gps) {
+    exifTags.GPSCoordinates = gps.formatted;
+    if (gps.altitude !== null) {
+      exifTags.GPSAltitude = `${gps.altitude} m`;
+    }
+  }
+  categories.EXIF = exifTags;
+
+  // 2. XMP / Adobe
+  categories.XMP = collectSectionMap(tags.xmp, {
+    maxLen: 320,
+    customReader: (key, val) =>
+      key.toLowerCase() === 'history'
+        ? readXmpHistory(val)
+        : readTagDescription(val),
+  });
+
+  // 3. IPTC
+  categories.IPTC = collectSectionMap(tags.iptc, { maxLen: 320 });
+
+  // 4. ICC Color Profile
+  categories.ICC = collectSectionMap(expandedAny.icc, { maxLen: 200 });
+
+  // 5. Embedded Thumbnail
+  categories.Thumbnail = collectThumbnailMap(expandedAny.Thumbnail);
+
+  // Core EXIF highlights
+  const deviceMake = readTagDescription(tags.exif?.Make);
+  const deviceModel = readTagDescription(tags.exif?.Model);
+  const deviceLabel =
+    deviceMake && deviceModel
+      ? deviceModel.toLowerCase().startsWith(deviceMake.toLowerCase())
+        ? deviceModel
+        : `${deviceMake} ${deviceModel}`
+      : deviceModel ?? deviceMake ?? null;
+
+  const timestamp =
+    readTagDescription(tags.exif?.DateTimeOriginal) ??
+    readTagDescription(tags.exif?.CreateDate) ??
+    readTagDescription(tags.exif?.DateTimeDigitized) ??
+    readTagDescription(tags.exif?.DateTime) ??
+    readTagDescription(lookupCaseInsensitive(tags.xmp, ['DateCreated', 'CreateDate', 'ModifyDate'])) ??
+    readTagDescription(lookupCaseInsensitive(tags.iptc, ['Date Created'])) ??
+    null;
+
+  // XMP / Adobe highlights
+  const xmpCreator = readTagDescription(
+    lookupCaseInsensitive(tags.xmp, ['creator', 'Creator', 'Artist', 'Author']),
+  );
+  const xmpCreatorTool = readTagDescription(
+    lookupCaseInsensitive(tags.xmp, ['CreatorTool', 'Software']),
+  );
+  const xmpHistory = readXmpHistory(
+    lookupCaseInsensitive(tags.xmp, ['History']),
+  );
+
+  const xmp: ExtractedXmpHighlights = {
+    creator: xmpCreator,
+    creatorTool: xmpCreatorTool,
+    history: xmpHistory,
+  };
+
+  // IPTC highlights
+  const iptcHeadline =
+    readTagDescription(lookupCaseInsensitive(tags.iptc, ['Headline', 'Object Name'])) ??
+    readTagDescription(lookupCaseInsensitive(tags.xmp, ['Headline'])) ??
+    null;
+  const iptcCopyright =
+    readTagDescription(
+      lookupCaseInsensitive(tags.iptc, ['Copyright Notice', 'Copyright']),
+    ) ??
+    readTagDescription(lookupCaseInsensitive(tags.xmp, ['rights', 'Copyright'])) ??
+    readTagDescription(tags.exif?.Copyright) ??
+    null;
+  const iptcCreator =
+    readTagDescription(
+      lookupCaseInsensitive(tags.iptc, ['By-line', 'Creator', 'Credit']),
+    ) ?? null;
+
+  const locParts = [
+    readTagDescription(lookupCaseInsensitive(tags.iptc, ['Sub-location', 'Location'])),
+    readTagDescription(lookupCaseInsensitive(tags.iptc, ['City'])),
+    readTagDescription(lookupCaseInsensitive(tags.iptc, ['Province/State', 'State'])),
+    readTagDescription(
+      lookupCaseInsensitive(tags.iptc, [
+        'Country/Primary Location Name',
+        'Country',
+      ]),
+    ),
+  ].filter((v): v is string => Boolean(v));
+  const iptcLocation = locParts.length > 0 ? locParts.join(', ') : null;
+
+  const iptc: ExtractedIptcHighlights = {
+    headline: iptcHeadline,
+    copyright: iptcCopyright,
+    creator: iptcCreator,
+    location: iptcLocation,
+  };
+
+  const software =
+    readTagDescription(tags.exif?.Software) ??
+    xmpCreatorTool ??
+    readTagDescription(
+      (expandedAny.pngText as Record<string, unknown> | undefined)?.Software,
+    ) ??
+    null;
+
   const width =
     tags.file?.['Image Width']?.value ??
     tags.pngFile?.['Image Width']?.value ??
@@ -167,7 +388,38 @@ export function extractImageMetadataFromBuffer(
       : null;
 
   const fileType = tags.file?.FileType?.description ?? null;
-  const rawTags = collectRawTags(tags);
+
+  // Aggregate rawTags across all categories + File/PNG/JFIF/RIFF chunks
+  const rawTags: Record<string, string> = {};
+  for (const [k, v] of Object.entries(categories.EXIF)) {
+    rawTags[`EXIF.${k}`] = v;
+  }
+  for (const [k, v] of Object.entries(categories.XMP)) {
+    rawTags[`XMP.${k}`] = v;
+  }
+  for (const [k, v] of Object.entries(categories.IPTC)) {
+    rawTags[`IPTC.${k}`] = v;
+  }
+  for (const [k, v] of Object.entries(categories.ICC)) {
+    rawTags[`ICC.${k}`] = v;
+  }
+  for (const [k, v] of Object.entries(categories.Thumbnail)) {
+    rawTags[`Thumbnail.${k}`] = v;
+  }
+
+  const extraSections: Array<[string, unknown]> = [
+    ['File', tags.file],
+    ['PNG', tags.pngFile],
+    ['PNGText', expandedAny.pngText],
+    ['JFIF', expandedAny.jfif],
+    ['RIFF', expandedAny.riff],
+  ];
+  for (const [sectionName, group] of extraSections) {
+    const map = collectSectionMap(group);
+    for (const [k, v] of Object.entries(map)) {
+      rawTags[`${sectionName}.${k}`] = v;
+    }
+  }
 
   return {
     gps,
@@ -178,13 +430,16 @@ export function extractImageMetadataFromBuffer(
     software,
     dimensions,
     fileType,
+    categories,
+    xmp,
+    iptc,
     rawTags,
     tagCount: Object.keys(rawTags).length,
   };
 }
 
 /**
- * Formats extracted EXIF metadata into a concise OSINT prompt for LLM geolocation & context analysis.
+ * Formats extracted EXIF/XMP/IPTC metadata into a concise OSINT prompt for LLM geolocation & context analysis.
  */
 export function buildImageOsintAnalysisPrompt(params: {
   title: string;
@@ -203,7 +458,7 @@ export function buildImageOsintAnalysisPrompt(params: {
 
   if (metadata) {
     lines.push('');
-    lines.push('Extracted EXIF & File Metadata:');
+    lines.push('Extracted EXIF, XMP, IPTC & File Metadata:');
     lines.push(`- Device: ${metadata.deviceLabel || 'Not present'}`);
     lines.push(`- Timestamp: ${metadata.timestamp || 'Not present'}`);
     lines.push(
@@ -212,6 +467,25 @@ export function buildImageOsintAnalysisPrompt(params: {
     lines.push(`- Software: ${metadata.software || 'Not present'}`);
     lines.push(`- Dimensions: ${metadata.dimensions || 'Unknown'}`);
     lines.push(`- File Type: ${metadata.fileType || 'Unknown'}`);
+
+    if (metadata.xmp?.creator) {
+      lines.push(`- XMP Creator: ${metadata.xmp.creator}`);
+    }
+    if (metadata.xmp?.creatorTool) {
+      lines.push(`- XMP CreatorTool: ${metadata.xmp.creatorTool}`);
+    }
+    if (metadata.xmp?.history) {
+      lines.push(`- XMP Editing History: ${metadata.xmp.history}`);
+    }
+    if (metadata.iptc?.headline) {
+      lines.push(`- IPTC Headline: ${metadata.iptc.headline}`);
+    }
+    if (metadata.iptc?.copyright) {
+      lines.push(`- IPTC Copyright: ${metadata.iptc.copyright}`);
+    }
+    if (metadata.iptc?.location) {
+      lines.push(`- IPTC Location: ${metadata.iptc.location}`);
+    }
 
     const rawEntries = Object.entries(metadata.rawTags).slice(0, 40);
     if (rawEntries.length > 0) {
@@ -228,12 +502,12 @@ export function buildImageOsintAnalysisPrompt(params: {
   lines.push('');
   lines.push(
     includesVisualImage
-      ? 'Analyze both the attached image and the extracted EXIF metadata to infer:'
-      : 'Analyze the extracted EXIF metadata (and URL if provided) to infer:',
+      ? 'Analyze both the attached image and the extracted forensic metadata to infer:'
+      : 'Analyze the extracted forensic metadata (and URL if provided) to infer:',
   );
   lines.push('1. Likely Location / Geolocation indicators (GPS, signage, architecture, environment, timezone clues)');
   lines.push('2. Likely Activity / Context (what is happening, subject details, environment)');
-  lines.push('3. Provenance & Forensics notes (capture device, editing software, metadata stripping/anomalies)');
+  lines.push('3. Provenance & Forensics notes (capture device, XMP/Adobe editing history, IPTC attribution, metadata stripping/anomalies)');
   lines.push('Keep the response structured, objective, and concise.');
 
   return lines.join('\n');
@@ -267,7 +541,7 @@ export async function fetchImageOsintMetadata(params: {
   } catch (error) {
     const isAbort = error instanceof Error && error.name === 'AbortError';
     if (isAbort) {
-      throw new Error('EXIF extraction timed out after 25s.');
+      throw new Error('Metadata extraction timed out after 25s.');
     }
     throw new Error(
       error instanceof Error
@@ -295,7 +569,7 @@ export async function fetchImageOsintMetadata(params: {
       'error' in json &&
       typeof (json as { error?: unknown }).error === 'string'
         ? (json as { error: string }).error
-        : `EXIF extraction failed (HTTP ${res.status}).`;
+        : `Metadata extraction failed (HTTP ${res.status}).`;
     throw new Error(errMsg);
   }
 

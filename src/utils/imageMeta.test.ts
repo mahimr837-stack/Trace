@@ -201,3 +201,121 @@ test('buildImageOsintAnalysisPrompt formats EXIF fields and fetchImageOsintMetad
   assert.ok(typeof capturedBody?.imageBase64 === 'string');
   assert.equal(fetched.deviceLabel, 'Sony ILCE-7M4');
 });
+
+/**
+ * Builds a JPEG buffer containing an APP1 XMP segment (Creator, CreatorTool,
+ * Adobe Photoshop editing History, Headline, Copyright) and an APP13 IPTC segment.
+ */
+function buildSampleXmpAndIptcJpegBuffer(): Buffer {
+  const xmpXml = `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description rdf:about=""
+      xmlns:dc="http://purl.org/dc/elements/1.1/"
+      xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+      xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/"
+      xmlns:stEvt="http://ns.adobe.com/xap/1.0/sType/ResourceEvent#"
+      xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"
+      xmp:CreatorTool="Adobe Photoshop 25.0 (Macintosh)"
+      photoshop:Headline="Harbor Surveillance Frame">
+      <dc:creator>
+        <rdf:Seq><rdf:li>Jane Forensic</rdf:li></rdf:Seq>
+      </dc:creator>
+      <dc:rights>
+        <rdf:Alt><rdf:li xml:lang="x-default">Copyright 2026 Trace Labs</rdf:li></rdf:Alt>
+      </dc:rights>
+      <xmpMM:History>
+        <rdf:Seq>
+          <rdf:li stEvt:action="saved" stEvt:softwareAgent="Adobe Photoshop 25.0" stEvt:when="2026-11-16T10:00:00Z"/>
+        </rdf:Seq>
+      </xmpMM:History>
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>`;
+
+  const xmpHeader = Buffer.from('http://ns.adobe.com/xap/1.0/\0', 'ascii');
+  const xmpPayload = Buffer.concat([xmpHeader, Buffer.from(xmpXml, 'utf8')]);
+  const app1Len = Buffer.alloc(2);
+  app1Len.writeUInt16BE(xmpPayload.length + 2, 0);
+
+  // Build IPTC IIM records inside Photoshop 3.0 8BIM resource 0x0404 (APP13)
+  const makeIptcDataset = (datasetNum: number, text: string) => {
+    const val = Buffer.from(text, 'utf8');
+    const hdr = Buffer.alloc(5);
+    hdr[0] = 0x1c; // tag marker
+    hdr[1] = 0x02; // record 2 (Application)
+    hdr[2] = datasetNum;
+    hdr.writeUInt16BE(val.length, 3);
+    return Buffer.concat([hdr, val]);
+  };
+
+  const iptcBody = Buffer.concat([
+    makeIptcDataset(105, 'Port Container Yard'), // Headline (2:105)
+    makeIptcDataset(116, '© 2026 OSINT Bureau'), // Copyright Notice (2:116)
+    makeIptcDataset(80, 'M. Analyst'), // By-line (2:80)
+    makeIptcDataset(90, 'Rotterdam'), // City (2:90)
+    makeIptcDataset(101, 'Netherlands'), // Country/Primary Location Name (2:101)
+  ]);
+  const paddedIptc =
+    iptcBody.length % 2 === 1
+      ? Buffer.concat([iptcBody, Buffer.from([0x00])])
+      : iptcBody;
+
+  const psHeader = Buffer.from('Photoshop 3.0\0', 'ascii');
+  const bimHeader = Buffer.alloc(12);
+  bimHeader.write('8BIM', 0, 'ascii');
+  bimHeader.writeUInt16BE(0x0404, 4); // IPTC-NAA resource ID
+  bimHeader.writeUInt16BE(0x0000, 6); // empty Pascal string (2 bytes)
+  bimHeader.writeUInt32BE(iptcBody.length, 8);
+  const app13Payload = Buffer.concat([psHeader, bimHeader, paddedIptc]);
+  const app13Len = Buffer.alloc(2);
+  app13Len.writeUInt16BE(app13Payload.length + 2, 0);
+
+  return Buffer.concat([
+    Buffer.from([0xff, 0xd8]), // SOI
+    Buffer.from([0xff, 0xe1]), // APP1 (XMP)
+    app1Len,
+    xmpPayload,
+    Buffer.from([0xff, 0xed]), // APP13 (IPTC)
+    app13Len,
+    app13Payload,
+    Buffer.from([0xff, 0xd9]), // EOI
+  ]);
+}
+
+test('extractImageMetadataFromBuffer extracts categorized XMP, IPTC, EXIF, ICC, and Thumbnail metadata', () => {
+  const buf = buildSampleXmpAndIptcJpegBuffer();
+  const meta = extractImageMetadataFromBuffer(buf);
+
+  // XMP category & highlights
+  assert.ok(Object.keys(meta.categories.XMP).length > 0);
+  assert.equal(meta.xmp.creator, 'Jane Forensic');
+  assert.equal(meta.xmp.creatorTool, 'Adobe Photoshop 25.0 (Macintosh)');
+  assert.ok(meta.xmp.history?.includes('Adobe Photoshop 25.0'));
+  assert.equal(meta.software, 'Adobe Photoshop 25.0 (Macintosh)');
+
+  // IPTC category & highlights
+  assert.ok(Object.keys(meta.categories.IPTC).length > 0);
+  assert.equal(meta.iptc.headline, 'Port Container Yard');
+  assert.equal(meta.iptc.copyright, '© 2026 OSINT Bureau');
+  assert.equal(meta.iptc.creator, 'M. Analyst');
+  assert.equal(meta.iptc.location, 'Rotterdam, Netherlands');
+
+  // Empty categories stay cleanly empty
+  assert.deepEqual(meta.categories.EXIF, {});
+  assert.deepEqual(meta.categories.ICC, {});
+  assert.deepEqual(meta.categories.Thumbnail, {});
+
+  // Corrupted/non-image buffer returns empty categories without throwing
+  const emptyMeta = extractImageMetadataFromBuffer(Buffer.from('not-an-image'));
+  assert.deepEqual(emptyMeta.categories, {
+    EXIF: {},
+    XMP: {},
+    IPTC: {},
+    ICC: {},
+    Thumbnail: {},
+  });
+  assert.equal(emptyMeta.xmp.creator, null);
+  assert.equal(emptyMeta.iptc.headline, null);
+});

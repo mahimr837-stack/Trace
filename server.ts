@@ -1895,7 +1895,7 @@ export async function startServer() {
 
       const metadata = extractImageMetadataFromBuffer(imageBuffer);
       console.log(
-        `[api] POST /api/osint/image-meta succeeded (bytes=${imageBuffer.length}, tags=${metadata.tagCount}, gps=${metadata.gps ? metadata.gps.formatted : 'none'})`,
+        `[api] POST /api/osint/image-meta succeeded (bytes=${imageBuffer.length}, tags=${metadata.tagCount}, exif=${Object.keys(metadata.categories.EXIF).length}, xmp=${Object.keys(metadata.categories.XMP).length}, iptc=${Object.keys(metadata.categories.IPTC).length}, icc=${Object.keys(metadata.categories.ICC).length}, thumb=${Object.keys(metadata.categories.Thumbnail).length}, gps=${metadata.gps ? metadata.gps.formatted : 'none'})`,
       );
       res.json(metadata);
     } catch (error) {

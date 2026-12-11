@@ -82,7 +82,17 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
   const [urlInput, setUrlInput] = useState('');
   const [isLoadingMeta, setIsLoadingMeta] = useState(false);
   const [metaError, setMetaError] = useState<string | null>(null);
-  const [showRawTags, setShowRawTags] = useState(false);
+  const [openMetaSections, setOpenMetaSections] = useState<{
+    exif: boolean;
+    xmp: boolean;
+    iptc: boolean;
+    raw: boolean;
+  }>({
+    exif: true,
+    xmp: true,
+    iptc: true,
+    raw: false,
+  });
   const [aiError, setAiError] = useState<string | null>(null);
 
   const [selectedEngines, setSelectedEngines] = useState<ReverseImageEngineId[]>([
@@ -522,10 +532,52 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
   };
 
   const metadata = data.metadata ?? null;
-  const rawTagEntries = useMemo(
-    () => (metadata ? Object.entries(metadata.rawTags) : []),
+  const exifTagEntries = useMemo(
+    () => (metadata?.categories?.EXIF ? Object.entries(metadata.categories.EXIF) : []),
     [metadata],
   );
+  const xmpTagEntries = useMemo(
+    () => (metadata?.categories?.XMP ? Object.entries(metadata.categories.XMP) : []),
+    [metadata],
+  );
+  const iptcTagEntries = useMemo(
+    () => (metadata?.categories?.IPTC ? Object.entries(metadata.categories.IPTC) : []),
+    [metadata],
+  );
+  const rawTagEntries = useMemo(() => {
+    if (!metadata) return [];
+    return Object.entries(metadata.rawTags ?? {});
+  }, [metadata]);
+
+  const hasExifSection = Boolean(
+    metadata &&
+      (metadata.deviceLabel ||
+        metadata.timestamp ||
+        metadata.gps ||
+        metadata.software ||
+        exifTagEntries.length > 0),
+  );
+  const hasXmpSection = Boolean(
+    metadata &&
+      (metadata.xmp?.creator ||
+        metadata.xmp?.creatorTool ||
+        metadata.xmp?.history ||
+        xmpTagEntries.length > 0),
+  );
+  const hasIptcSection = Boolean(
+    metadata &&
+      (metadata.iptc?.headline ||
+        metadata.iptc?.copyright ||
+        metadata.iptc?.creator ||
+        metadata.iptc?.location ||
+        iptcTagEntries.length > 0),
+  );
+  const hasAnyMetaSection =
+    hasExifSection || hasXmpSection || hasIptcSection || rawTagEntries.length > 0;
+
+  const toggleMetaSection = (key: 'exif' | 'xmp' | 'iptc' | 'raw') => {
+    setOpenMetaSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
   const reverseResults = data.reverseSearchResults ?? [];
   const groupedReverseResults = useMemo(() => {
     const groups = new Map<
@@ -783,7 +835,7 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
           className="nodrag w-full rounded-md border border-gray-700 bg-gray-950 px-2.5 py-1.5 text-xs font-medium text-gray-100 placeholder:text-gray-600 focus:border-gray-500 focus:outline-none"
         />
 
-        {/* EXIF Metadata Extraction Panel */}
+        {/* Deep Forensic Metadata Extraction Panel */}
         {data.imageUrl && (
           <div
             data-testid={`image-meta-panel-${id}`}
@@ -791,7 +843,7 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
           >
             <div className="mb-1.5 flex items-center justify-between">
               <span className="font-medium tracking-wide text-gray-400 uppercase text-[10px]">
-                EXIF Metadata
+                Forensic Metadata
               </span>
               {metadata?.fileType && (
                 <span className="font-mono text-[10px] text-gray-500">
@@ -807,7 +859,7 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
                 className="flex items-center gap-2 py-2 text-gray-400"
               >
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-500" />
-                <span>Extracting EXIF metadata...</span>
+                <span>Sweeping EXIF / XMP / IPTC metadata...</span>
               </div>
             ) : metaError ? (
               <p
@@ -817,96 +869,266 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
                 {metaError}
               </p>
             ) : metadata ? (
-              <div className="space-y-1.5">
-                <dl className="divide-y divide-gray-800/80">
-                  <div className="flex items-baseline justify-between gap-2 py-1 first:pt-0">
-                    <dt className="shrink-0 text-gray-500">Device</dt>
-                    <dd className="truncate text-right text-gray-200">
-                      {metadata.deviceLabel || 'Not present'}
-                    </dd>
-                  </div>
-
-                  <div className="flex items-baseline justify-between gap-2 py-1">
-                    <dt className="shrink-0 text-gray-500">Timestamp</dt>
-                    <dd className="truncate font-mono text-right text-gray-300">
-                      {metadata.timestamp || 'Not present'}
-                    </dd>
-                  </div>
-
-                  {metadata.software && (
-                    <div className="flex items-baseline justify-between gap-2 py-1">
-                      <dt className="shrink-0 text-gray-500">Software</dt>
-                      <dd className="truncate text-right text-gray-300">
-                        {metadata.software}
-                      </dd>
+              hasAnyMetaSection ? (
+                <div className="space-y-1.5">
+                  {/* 1. EXIF Data (Camera, GPS, Time) */}
+                  {hasExifSection && (
+                    <div className="rounded border border-gray-800 bg-gray-900/60">
+                      <button
+                        type="button"
+                        onClick={() => toggleMetaSection('exif')}
+                        data-testid={`toggle-exif-section-${id}`}
+                        className="flex w-full items-center justify-between px-2 py-1.5 text-[10px] font-medium uppercase tracking-wide text-gray-300 hover:text-gray-100 cursor-pointer"
+                      >
+                        <span>
+                          EXIF Data
+                          {exifTagEntries.length > 0
+                            ? ` (${exifTagEntries.length})`
+                            : ''}
+                        </span>
+                        {openMetaSections.exif ? (
+                          <ChevronDown className="h-3 w-3 text-gray-400" />
+                        ) : (
+                          <ChevronRight className="h-3 w-3 text-gray-400" />
+                        )}
+                      </button>
+                      {openMetaSections.exif && (
+                        <dl
+                          data-testid={`exif-section-body-${id}`}
+                          className="divide-y divide-gray-800/80 border-t border-gray-800 px-2 py-1"
+                        >
+                          {metadata.deviceLabel && (
+                            <div className="flex items-baseline justify-between gap-2 py-1">
+                              <dt className="shrink-0 text-gray-500">Camera</dt>
+                              <dd className="truncate text-right text-gray-200">
+                                {metadata.deviceLabel}
+                              </dd>
+                            </div>
+                          )}
+                          {metadata.timestamp && (
+                            <div className="flex items-baseline justify-between gap-2 py-1">
+                              <dt className="shrink-0 text-gray-500">Time</dt>
+                              <dd className="truncate font-mono text-right text-gray-300">
+                                {metadata.timestamp}
+                              </dd>
+                            </div>
+                          )}
+                          {metadata.software && (
+                            <div className="flex items-baseline justify-between gap-2 py-1">
+                              <dt className="shrink-0 text-gray-500">Software</dt>
+                              <dd className="truncate text-right text-gray-300">
+                                {metadata.software}
+                              </dd>
+                            </div>
+                          )}
+                          {metadata.gps && (
+                            <div className="flex items-baseline justify-between gap-2 py-1">
+                              <dt className="shrink-0 text-gray-500">GPS</dt>
+                              <dd className="min-w-0 text-right">
+                                <a
+                                  href={metadata.gps.googleMapsUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  data-testid={`image-gps-maps-link-${id}`}
+                                  className="inline-flex items-center gap-1 font-mono text-gray-100 underline decoration-gray-600 underline-offset-2 hover:text-white"
+                                >
+                                  <MapPin className="h-3 w-3 shrink-0 text-gray-400" />
+                                  <span className="truncate">
+                                    {metadata.gps.formatted}
+                                  </span>
+                                  <ExternalLink className="h-2.5 w-2.5 shrink-0 text-gray-400" />
+                                </a>
+                              </dd>
+                            </div>
+                          )}
+                        </dl>
+                      )}
                     </div>
                   )}
 
-                  <div className="flex items-baseline justify-between gap-2 py-1 last:pb-0">
-                    <dt className="shrink-0 text-gray-500">GPS</dt>
-                    <dd className="min-w-0 text-right">
-                      {metadata.gps ? (
-                        <a
-                          href={metadata.gps.googleMapsUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          data-testid={`image-gps-maps-link-${id}`}
-                          className="inline-flex items-center gap-1 font-mono text-gray-100 underline decoration-gray-600 underline-offset-2 hover:text-white"
-                        >
-                          <MapPin className="h-3 w-3 shrink-0 text-gray-400" />
-                          <span className="truncate">
-                            {metadata.gps.formatted}
-                          </span>
-                          <ExternalLink className="h-2.5 w-2.5 shrink-0 text-gray-400" />
-                        </a>
-                      ) : (
-                        <span className="font-mono text-gray-500">
-                          No GPS tags
-                        </span>
-                      )}
-                    </dd>
-                  </div>
-                </dl>
-
-                {/* Collapsible Scrollable Raw EXIF Tags */}
-                {rawTagEntries.length > 0 && (
-                  <div className="border-t border-gray-800 pt-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowRawTags((prev) => !prev)}
-                      data-testid={`toggle-raw-exif-${id}`}
-                      className="flex w-full items-center justify-between text-[10px] font-medium text-gray-400 hover:text-gray-200 cursor-pointer"
-                    >
-                      <span>All EXIF Tags ({rawTagEntries.length})</span>
-                      {showRawTags ? (
-                        <ChevronDown className="h-3 w-3" />
-                      ) : (
-                        <ChevronRight className="h-3 w-3" />
-                      )}
-                    </button>
-                    {showRawTags && (
-                      <div
-                        data-testid={`raw-exif-list-${id}`}
-                        className="mt-1.5 max-h-36 overflow-y-auto rounded border border-gray-800 bg-gray-900 p-1.5 font-mono text-[10px] leading-relaxed"
+                  {/* 2. XMP / Adobe Data (Creator, Editing History) */}
+                  {hasXmpSection && (
+                    <div className="rounded border border-gray-800 bg-gray-900/60">
+                      <button
+                        type="button"
+                        onClick={() => toggleMetaSection('xmp')}
+                        data-testid={`toggle-xmp-section-${id}`}
+                        className="flex w-full items-center justify-between px-2 py-1.5 text-[10px] font-medium uppercase tracking-wide text-gray-300 hover:text-gray-100 cursor-pointer"
                       >
-                        {rawTagEntries.map(([tagKey, tagVal]) => (
-                          <div
-                            key={tagKey}
-                            className="flex justify-between gap-2 border-b border-gray-800/60 py-0.5 last:border-b-0"
-                          >
-                            <span className="shrink-0 text-gray-500">
-                              {tagKey}
-                            </span>
-                            <span className="truncate text-right text-gray-300">
-                              {tagVal}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
+                        <span>
+                          XMP / Adobe Data
+                          {xmpTagEntries.length > 0
+                            ? ` (${xmpTagEntries.length})`
+                            : ''}
+                        </span>
+                        {openMetaSections.xmp ? (
+                          <ChevronDown className="h-3 w-3 text-gray-400" />
+                        ) : (
+                          <ChevronRight className="h-3 w-3 text-gray-400" />
+                        )}
+                      </button>
+                      {openMetaSections.xmp && (
+                        <div
+                          data-testid={`xmp-section-body-${id}`}
+                          className="space-y-1 border-t border-gray-800 px-2 py-1.5"
+                        >
+                          <dl className="divide-y divide-gray-800/80">
+                            {metadata.xmp?.creator && (
+                              <div className="flex items-baseline justify-between gap-2 py-1 first:pt-0">
+                                <dt className="shrink-0 text-gray-500">Creator</dt>
+                                <dd className="truncate text-right text-gray-200">
+                                  {metadata.xmp.creator}
+                                </dd>
+                              </div>
+                            )}
+                            {metadata.xmp?.creatorTool && (
+                              <div className="flex items-baseline justify-between gap-2 py-1 first:pt-0">
+                                <dt className="shrink-0 text-gray-500">Tool</dt>
+                                <dd className="truncate font-mono text-right text-gray-300">
+                                  {metadata.xmp.creatorTool}
+                                </dd>
+                              </div>
+                            )}
+                            {metadata.xmp?.history && (
+                              <div className="space-y-0.5 py-1 first:pt-0">
+                                <dt className="text-gray-500">Editing History</dt>
+                                <dd className="break-words font-mono text-[10px] leading-relaxed text-gray-300">
+                                  {metadata.xmp.history}
+                                </dd>
+                              </div>
+                            )}
+                          </dl>
+                          {xmpTagEntries.length > 0 && (
+                            <div className="nowheel max-h-24 overflow-y-auto border-t border-gray-800/80 pt-1 font-mono text-[10px]">
+                              {xmpTagEntries.map(([tagKey, tagVal]) => (
+                                <div
+                                  key={tagKey}
+                                  className="flex justify-between gap-2 py-0.5"
+                                >
+                                  <span className="shrink-0 text-gray-500">
+                                    {tagKey}
+                                  </span>
+                                  <span className="truncate text-right text-gray-300">
+                                    {tagVal}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 3. IPTC Data (Headlines, Copyright, Location) */}
+                  {hasIptcSection && (
+                    <div className="rounded border border-gray-800 bg-gray-900/60">
+                      <button
+                        type="button"
+                        onClick={() => toggleMetaSection('iptc')}
+                        data-testid={`toggle-iptc-section-${id}`}
+                        className="flex w-full items-center justify-between px-2 py-1.5 text-[10px] font-medium uppercase tracking-wide text-gray-300 hover:text-gray-100 cursor-pointer"
+                      >
+                        <span>
+                          IPTC Data
+                          {iptcTagEntries.length > 0
+                            ? ` (${iptcTagEntries.length})`
+                            : ''}
+                        </span>
+                        {openMetaSections.iptc ? (
+                          <ChevronDown className="h-3 w-3 text-gray-400" />
+                        ) : (
+                          <ChevronRight className="h-3 w-3 text-gray-400" />
+                        )}
+                      </button>
+                      {openMetaSections.iptc && (
+                        <div
+                          data-testid={`iptc-section-body-${id}`}
+                          className="space-y-1 border-t border-gray-800 px-2 py-1.5"
+                        >
+                          <dl className="divide-y divide-gray-800/80">
+                            {metadata.iptc?.headline && (
+                              <div className="flex items-baseline justify-between gap-2 py-1 first:pt-0">
+                                <dt className="shrink-0 text-gray-500">Headline</dt>
+                                <dd className="truncate text-right text-gray-200">
+                                  {metadata.iptc.headline}
+                                </dd>
+                              </div>
+                            )}
+                            {metadata.iptc?.copyright && (
+                              <div className="flex items-baseline justify-between gap-2 py-1 first:pt-0">
+                                <dt className="shrink-0 text-gray-500">Copyright</dt>
+                                <dd className="truncate text-right text-gray-300">
+                                  {metadata.iptc.copyright}
+                                </dd>
+                              </div>
+                            )}
+                            {metadata.iptc?.creator && (
+                              <div className="flex items-baseline justify-between gap-2 py-1 first:pt-0">
+                                <dt className="shrink-0 text-gray-500">By-line</dt>
+                                <dd className="truncate text-right text-gray-300">
+                                  {metadata.iptc.creator}
+                                </dd>
+                              </div>
+                            )}
+                            {metadata.iptc?.location && (
+                              <div className="flex items-baseline justify-between gap-2 py-1 first:pt-0">
+                                <dt className="shrink-0 text-gray-500">Location</dt>
+                                <dd className="truncate text-right text-gray-300">
+                                  {metadata.iptc.location}
+                                </dd>
+                              </div>
+                            )}
+                          </dl>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 4. All Raw Tags (ICC, Thumbnail, File/PNG chunks, & all tags) */}
+                  {rawTagEntries.length > 0 && (
+                    <div className="rounded border border-gray-800 bg-gray-900/60">
+                      <button
+                        type="button"
+                        onClick={() => toggleMetaSection('raw')}
+                        data-testid={`toggle-raw-exif-${id}`}
+                        className="flex w-full items-center justify-between px-2 py-1.5 text-[10px] font-medium uppercase tracking-wide text-gray-400 hover:text-gray-200 cursor-pointer"
+                      >
+                        <span>All Raw Tags ({rawTagEntries.length})</span>
+                        {openMetaSections.raw ? (
+                          <ChevronDown className="h-3 w-3" />
+                        ) : (
+                          <ChevronRight className="h-3 w-3" />
+                        )}
+                      </button>
+                      {openMetaSections.raw && (
+                        <div
+                          data-testid={`raw-exif-list-${id}`}
+                          className="nowheel max-h-36 overflow-y-auto border-t border-gray-800 bg-gray-950 p-1.5 font-mono text-[10px] leading-relaxed"
+                        >
+                          {rawTagEntries.map(([tagKey, tagVal]) => (
+                            <div
+                              key={tagKey}
+                              className="flex justify-between gap-2 border-b border-gray-800/60 py-0.5 last:border-b-0"
+                            >
+                              <span className="shrink-0 text-gray-500">
+                                {tagKey}
+                              </span>
+                              <span className="truncate text-right text-gray-300">
+                                {tagVal}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="py-1 text-[11px] text-gray-500">
+                  No embedded EXIF, XMP, or IPTC metadata found.
+                </p>
+              )
             ) : null}
           </div>
         )}
