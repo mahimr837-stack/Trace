@@ -67,6 +67,7 @@ import type {
   CveNodeData,
   S3NodeData,
   TwitterNodeData,
+  UrlhausNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -272,6 +273,12 @@ import {
   runBackendTwitterIntel,
   sanitizeTwitterUsername,
 } from '../utils/twitterIntel';
+import {
+  buildUrlhausThreatPrompt,
+  runBackendUrlhausIntel,
+  sanitizeUrlhausQuery,
+  type UrlhausQueryType,
+} from '../utils/urlhausIntel';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -635,6 +642,8 @@ interface CanvasState {
   analyzingS3PostureIds: Record<string, boolean>;
   analyzingTwitterIds: Record<string, boolean>;
   analyzingTwitterBehaviorIds: Record<string, boolean>;
+  checkingUrlhausIds: Record<string, boolean>;
+  analyzingUrlhausThreatIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -715,6 +724,7 @@ interface CanvasState {
   addCveNode: (position?: { x: number; y: number }) => void;
   addS3Node: (position?: { x: number; y: number }) => void;
   addTwitterNode: (position?: { x: number; y: number }) => void;
+  addUrlhausNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -782,6 +792,10 @@ interface CanvasState {
   updateTwitterNodeData: (
     nodeId: string,
     patch: Partial<TwitterNodeData>,
+  ) => void;
+  updateUrlhausNodeData: (
+    nodeId: string,
+    patch: Partial<UrlhausNodeData>,
   ) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
@@ -954,6 +968,12 @@ interface CanvasState {
   analyzeTwitterBehaviorForNode: (
     twitterNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runUrlhausIntelForNode: (
+    urlhausNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeUrlhausThreatForNode: (
+    urlhausNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -1042,6 +1062,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingS3PostureIds: {},
   analyzingTwitterIds: {},
   analyzingTwitterBehaviorIds: {},
+  checkingUrlhausIds: {},
+  analyzingUrlhausThreatIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -2490,11 +2512,109 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    let pendingUrlhausPipeTargetId: string | null = null;
+    if (sourceNode && targetNode && targetNode.data.kind === 'urlhaus') {
+      let pipedQuery: string | null = null;
+      let pipedType: UrlhausQueryType | null = null;
+
+      if (sourceNode.data.kind === 'ipIntel') {
+        const rawIp = (
+          sourceNode.data.lastResult?.ip || sourceNode.data.ipInput
+        ).trim();
+        if (rawIp) {
+          pipedQuery = rawIp;
+          pipedType = 'host';
+        }
+      } else if (sourceNode.data.kind === 'domain') {
+        const rawDomain = (
+          sourceNode.data.lastCheckedDomain || sourceNode.data.domainInput
+        ).trim();
+        if (rawDomain) {
+          pipedQuery = rawDomain;
+          pipedType = 'host';
+        }
+      } else if (sourceNode.data.kind === 'urlTrace') {
+        const rawUrl = (
+          sourceNode.data.lastResult?.finalUrl ||
+          sourceNode.data.lastResult?.originalUrl ||
+          sourceNode.data.urlInput
+        ).trim();
+        if (rawUrl) {
+          pipedQuery = rawUrl;
+          pipedType = 'url';
+        }
+      } else if (sourceNode.data.kind === 'text') {
+        const selectedUrl = sourceNode.data.selectedByCategory?.urls;
+        const firstUrl = selectedUrl || sourceNode.data.extracted?.urls?.[0];
+        if (firstUrl) {
+          pipedQuery = firstUrl;
+          pipedType = 'url';
+        } else {
+          const selectedDomain = sourceNode.data.selectedByCategory?.domains;
+          const firstDomain =
+            selectedDomain || sourceNode.data.extracted?.domains?.[0];
+          const selectedIp = sourceNode.data.selectedByCategory?.ips;
+          const firstIp = selectedIp || sourceNode.data.extracted?.ips?.[0];
+          const candidateHost = firstDomain || firstIp || null;
+          if (candidateHost) {
+            pipedQuery = candidateHost;
+            pipedType = 'host';
+          }
+        }
+      } else if (sourceNode.data.kind === 'web') {
+        const rawUrl = (
+          sourceNode.data.lastResult?.url || sourceNode.data.urlInput
+        ).trim();
+        if (rawUrl) {
+          pipedQuery = rawUrl;
+          pipedType = 'url';
+        }
+      } else if (sourceNode.data.kind === 'search') {
+        const firstUrl = sourceNode.data.results[0]?.url?.trim();
+        if (firstUrl) {
+          pipedQuery = firstUrl;
+          pipedType = 'url';
+        }
+      } else if (sourceNode.data.kind === 'threatIntel') {
+        const rawHost = (
+          sourceNode.data.lastResult?.indicator ||
+          sourceNode.data.indicatorInput
+        ).trim();
+        if (rawHost) {
+          pipedQuery = rawHost;
+          pipedType = 'host';
+        }
+      }
+
+      if (pipedQuery && pipedType) {
+        const finalQuery = pipedQuery;
+        const finalType = pipedType;
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 'urlhaus') {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              queryInput: finalQuery,
+              queryType: finalType,
+            } satisfies UrlhausNodeData,
+          };
+        });
+        pendingUrlhausPipeTargetId = targetNode.id;
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingUrlhausPipeTargetId) {
+      void get().runUrlhausIntelForNode(pendingUrlhausPipeTargetId);
+    }
 
     if (pendingTwitterPipeTargetId) {
       void get().runTwitterIntelForNode(pendingTwitterPipeTargetId);
@@ -2767,6 +2887,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addTwitterNode: (position) => {
     get().deployNode('twitterNode', position);
+  },
+
+  addUrlhausNode: (position) => {
+    get().deployNode('urlhausNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -3480,6 +3604,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies TwitterNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateUrlhausNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'urlhaus') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies UrlhausNodeData,
         };
       }),
     }));
@@ -7037,6 +7176,129 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingTwitterBehaviorIds: {
           ...s.analyzingTwitterBehaviorIds,
           [twitterNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runUrlhausIntelForNode: async (urlhausNodeId) => {
+    const urlhausNode = get().nodes.find((n) => n.id === urlhausNodeId);
+    if (!urlhausNode || urlhausNode.data.kind !== 'urlhaus') {
+      return { ok: false, error: 'UrlhausNode not found.' };
+    }
+
+    const sanitized = sanitizeUrlhausQuery(
+      urlhausNode.data.queryInput,
+      urlhausNode.data.queryType,
+    );
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      checkingUrlhausIds: {
+        ...s.checkingUrlhausIds,
+        [urlhausNodeId]: true,
+      },
+    }));
+
+    try {
+      const result = await runBackendUrlhausIntel({
+        query: sanitized.query,
+        type: sanitized.type,
+      });
+      get().updateUrlhausNodeData(urlhausNodeId, {
+        queryInput: result.query,
+        queryType: result.type,
+        lastResult: result,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'URLhaus intelligence lookup failed.',
+      };
+    } finally {
+      set((s) => ({
+        checkingUrlhausIds: {
+          ...s.checkingUrlhausIds,
+          [urlhausNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeUrlhausThreatForNode: async (urlhausNodeId) => {
+    const urlhausNode = get().nodes.find((n) => n.id === urlhausNodeId);
+    if (!urlhausNode || urlhausNode.data.kind !== 'urlhaus') {
+      return { ok: false, error: 'UrlhausNode not found.' };
+    }
+
+    if (!urlhausNode.data.lastResult) {
+      return {
+        ok: false,
+        error: 'Run a URLhaus lookup first before analyzing the threat.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingUrlhausThreatIds: {
+        ...s.analyzingUrlhausThreatIds,
+        [urlhausNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildUrlhausThreatPrompt(urlhausNode.data.lastResult);
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a malware threat intelligence analyst. Evaluate URLhaus distribution records, identify associated malware families, assess active payload delivery risk, and enumerate actionable defensive IOCs and remediation guidance.',
+        promptText,
+        images: [],
+      });
+
+      get().updateUrlhausNodeData(urlhausNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze URLhaus threat data.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingUrlhausThreatIds: {
+          ...s.analyzingUrlhausThreatIds,
+          [urlhausNodeId]: false,
         },
       }));
     }

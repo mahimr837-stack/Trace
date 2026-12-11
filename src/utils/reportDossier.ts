@@ -671,6 +671,27 @@ function summarizeNodeForDossier(
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 'urlhaus':
+      return {
+        ...base,
+        vector: 'Malware Distribution (URLhaus)',
+        inputs: {
+          query: node.data.lastResult?.query || node.data.queryInput || null,
+          type: node.data.lastResult?.type || node.data.queryType,
+        },
+        results: node.data.lastResult
+          ? {
+              queryStatus: node.data.lastResult.queryStatus,
+              status: node.data.lastResult.status,
+              urlCount: node.data.lastResult.urlCount,
+              threat: node.data.lastResult.threat,
+              tags: node.data.lastResult.tags,
+              dateAdded: node.data.lastResult.dateAdded,
+              entries: node.data.lastResult.entries.slice(0, 5),
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
     default:
       return {
         ...base,

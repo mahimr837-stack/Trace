@@ -180,6 +180,11 @@ import {
   sanitizeTwitterUsername,
   TwitterIntelError,
 } from './src/utils/twitterIntel';
+import {
+  runUrlhausIntel,
+  sanitizeUrlhausQuery,
+  UrlhausIntelError,
+} from './src/utils/urlhausIntel';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2922,6 +2927,46 @@ export async function startServer() {
           ? error.message
           : 'X / Twitter intelligence lookup failed.';
       console.error(`[api] POST /api/osint/twitter-intel failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Malware Distribution Intelligence — URLhaus (abuse.ch) endpoint
+  app.post('/api/osint/urlhaus-intel', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { query?: unknown; type?: unknown };
+    const sanitized = sanitizeUrlhausQuery(body.query, body.type);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_QUERY',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/urlhaus-intel received (type=${sanitized.type}, query=${sanitized.query.slice(0, 120)})`,
+    );
+
+    try {
+      const result = await runUrlhausIntel({
+        query: sanitized.query,
+        type: sanitized.type,
+        timeoutMs: 10_000,
+        authKey: process.env.URLHAUS_AUTH_KEY || process.env.ABUSECH_AUTH_KEY,
+      });
+      console.log(
+        `[api] POST /api/osint/urlhaus-intel succeeded (type=${sanitized.type}, status=${result.queryStatus}, urlCount=${result.urlCount})`,
+      );
+      res.json(result);
+    } catch (error) {
+      const status = error instanceof UrlhausIntelError ? error.status : 500;
+      const code =
+        error instanceof UrlhausIntelError ? error.code : 'URLHAUS_INTEL_FAILED';
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'URLhaus intelligence lookup failed.';
+      console.error(`[api] POST /api/osint/urlhaus-intel failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

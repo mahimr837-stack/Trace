@@ -49,6 +49,7 @@ import type {
   CveNodeData,
   S3NodeData,
   TwitterNodeData,
+  UrlhausNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -103,6 +104,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'cveNode',
   's3Node',
   'twitterNode',
+  'urlhausNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -954,6 +956,26 @@ export function createOsintNode(params: {
         } satisfies TwitterNodeData,
       };
     }
+    case 'urlhausNode': {
+      const count = existingNodes.filter(
+        (n) => n.type === 'urlhausNode',
+      ).length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `urlhaus-${index}`,
+        type: 'urlhausNode',
+        position: explicitPosition ?? { x: 960, y: 660 + offset },
+        data: {
+          kind: 'urlhaus',
+          title: `URLhaus Intel ${index}`,
+          queryInput: '',
+          queryType: 'url',
+          lastResult: null,
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies UrlhausNodeData,
+      };
+    }
   }
 }
 
@@ -1035,6 +1057,8 @@ export const HANDLE_IDS = {
   S3_OUT: 's3-out',
   TWITTER_IN: 'twitter-in',
   TWITTER_OUT: 'twitter-out',
+  URLHAUS_IN: 'urlhaus-in',
+  URLHAUS_OUT: 'urlhaus-out',
 } as const;
 
 /**
@@ -1306,6 +1330,8 @@ export function isValidOsintConnection(
   const targetIsS3 = targetNode.type === 's3Node';
   const sourceIsTwitter = sourceNode.type === 'twitterNode';
   const targetIsTwitter = targetNode.type === 'twitterNode';
+  const sourceIsUrlhaus = sourceNode.type === 'urlhausNode';
+  const targetIsUrlhaus = targetNode.type === 'urlhausNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -2891,6 +2917,72 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromTwitterOut && toTargetPort;
+  }
+
+  // IpIntelNode / DomainNode / UrlTraceNode / TextNode / WebNode / SearchNode / ThreatIntelNode -> UrlhausNode (URLHAUS_IN)
+  if (
+    (sourceIsIpIntel ||
+      sourceIsDomain ||
+      sourceIsUrlTrace ||
+      sourceIsText ||
+      sourceIsWeb ||
+      sourceIsSearch ||
+      sourceIsThreatIntel) &&
+    targetIsUrlhaus
+  ) {
+    const expectedOut = sourceIsIpIntel
+      ? HANDLE_IDS.IP_INTEL_OUT
+      : sourceIsDomain
+        ? HANDLE_IDS.DOMAIN_OUT
+        : sourceIsUrlTrace
+          ? HANDLE_IDS.URL_TRACE_OUT
+          : sourceIsText
+            ? HANDLE_IDS.TEXT_OUT
+            : sourceIsWeb
+              ? HANDLE_IDS.WEB_OUT
+              : sourceIsSearch
+                ? HANDLE_IDS.SEARCH_OUT
+                : HANDLE_IDS.THREAT_INTEL_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toUrlhausIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.URLHAUS_IN;
+    return fromSourceOut && toUrlhausIn;
+  }
+
+  // UrlhausNode (URLHAUS_OUT) -> ChatNode / ResultNode / ThreatIntelNode / DomainNode / IpIntelNode / UrlTraceNode
+  if (
+    sourceIsUrlhaus &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsThreatIntel ||
+      targetIsDomain ||
+      targetIsIpIntel ||
+      targetIsUrlTrace)
+  ) {
+    const fromUrlhausOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.URLHAUS_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromUrlhausOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsThreatIntel
+        ? HANDLE_IDS.THREAT_INTEL_IN
+        : targetIsDomain
+          ? HANDLE_IDS.DOMAIN_IN
+          : targetIsIpIntel
+            ? HANDLE_IDS.IP_INTEL_IN
+            : HANDLE_IDS.URL_TRACE_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromUrlhausOut && toTargetPort;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

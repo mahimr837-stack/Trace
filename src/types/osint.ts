@@ -51,6 +51,10 @@ import type { TakeoverCheckResult } from '../utils/takeoverCheck';
 import type { CveRecord } from '../utils/cveSearch';
 import type { S3BucketFinding } from '../utils/s3Scan';
 import type { TwitterIntelResult } from '../utils/twitterIntel';
+import type {
+  UrlhausIntelResult,
+  UrlhausQueryType,
+} from '../utils/urlhausIntel';
 
 export interface OsintProject {
   id: string;
@@ -511,6 +515,16 @@ export interface TwitterNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface UrlhausNodeData {
+  kind: 'urlhaus';
+  title: string;
+  queryInput: string;
+  queryType: UrlhausQueryType;
+  lastResult: UrlhausIntelResult | null;
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -556,7 +570,8 @@ export type OsintNodeData =
   | TakeoverNodeData
   | CveNodeData
   | S3NodeData
-  | TwitterNodeData;
+  | TwitterNodeData
+  | UrlhausNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -604,7 +619,8 @@ export type DeployableOsintNodeType =
   | 'takeoverNode'
   | 'cveNode'
   | 's3Node'
-  | 'twitterNode';
+  | 'twitterNode'
+  | 'urlhausNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];
