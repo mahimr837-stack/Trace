@@ -63,6 +63,7 @@ import type {
   UrlTraceNodeData,
   PasteNodeData,
   FaviconNodeData,
+  TakeoverNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -248,6 +249,11 @@ import {
   runBackendFaviconHash,
   sanitizeFaviconDomain,
 } from '../utils/faviconHash';
+import {
+  buildTakeoverImpactPrompt,
+  runBackendTakeoverCheck,
+  sanitizeSubdomainInput,
+} from '../utils/takeoverCheck';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -603,6 +609,8 @@ interface CanvasState {
   searchingPasteIds: Record<string, boolean>;
   analyzingPasteLeakIds: Record<string, boolean>;
   hashingFaviconIds: Record<string, boolean>;
+  checkingTakeoverIds: Record<string, boolean>;
+  analyzingTakeoverImpactIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -679,6 +687,7 @@ interface CanvasState {
   addUrlTraceNode: (position?: { x: number; y: number }) => void;
   addPasteNode: (position?: { x: number; y: number }) => void;
   addFaviconNode: (position?: { x: number; y: number }) => void;
+  addTakeoverNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -736,6 +745,10 @@ interface CanvasState {
   updateFaviconNodeData: (
     nodeId: string,
     patch: Partial<FaviconNodeData>,
+  ) => void;
+  updateTakeoverNodeData: (
+    nodeId: string,
+    patch: Partial<TakeoverNodeData>,
   ) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
@@ -884,6 +897,12 @@ interface CanvasState {
   runFaviconHashForNode: (
     faviconNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runTakeoverCheckForNode: (
+    takeoverNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeTakeoverImpactForNode: (
+    takeoverNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -964,6 +983,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   searchingPasteIds: {},
   analyzingPasteLeakIds: {},
   hashingFaviconIds: {},
+  checkingTakeoverIds: {},
+  analyzingTakeoverImpactIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -2205,11 +2226,65 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       });
     }
 
+    let pendingTakeoverPipeTargetId: string | null = null;
+    if (sourceNode && targetNode && targetNode.data.kind === 'takeover') {
+      let pipedSubdomain: string | null = null;
+
+      if (sourceNode.data.kind === 'domain') {
+        pipedSubdomain =
+          sourceNode.data.subdomains[0]?.trim() ||
+          sourceNode.data.lastCheckedDomain?.trim() ||
+          sourceNode.data.domainInput.trim() ||
+          null;
+      } else if (sourceNode.data.kind === 'text') {
+        const resolved = resolveEntityForTargetKind({
+          extracted: sourceNode.data.extracted,
+          selectedByCategory: sourceNode.data.selectedByCategory,
+          targetKind: 'domain',
+        });
+        pipedSubdomain = resolved?.value ?? null;
+      } else if (sourceNode.data.kind === 'search') {
+        const firstUrl = sourceNode.data.results[0]?.url?.trim();
+        pipedSubdomain = firstUrl ? extractDomainFromSearchUrl(firstUrl) : null;
+      } else if (sourceNode.data.kind === 'web') {
+        const rawUrl = (
+          sourceNode.data.lastResult?.url || sourceNode.data.urlInput
+        ).trim();
+        pipedSubdomain = rawUrl ? extractDomainFromSearchUrl(rawUrl) : null;
+      } else if (sourceNode.data.kind === 'whois') {
+        pipedSubdomain =
+          (
+            sourceNode.data.lastResult?.domain || sourceNode.data.domainInput
+          ).trim() || null;
+      }
+
+      if (pipedSubdomain) {
+        const finalSubdomain = pipedSubdomain;
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 'takeover') {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              subdomainInput: finalSubdomain,
+            } satisfies TakeoverNodeData,
+          };
+        });
+        pendingTakeoverPipeTargetId = targetNode.id;
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingTakeoverPipeTargetId) {
+      void get().runTakeoverCheckForNode(pendingTakeoverPipeTargetId);
+    }
 
     if (pendingFaviconPipeTargetId) {
       void get().runFaviconHashForNode(pendingFaviconPipeTargetId);
@@ -2450,6 +2525,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addFaviconNode: (position) => {
     get().deployNode('faviconNode', position);
+  },
+
+  addTakeoverNode: (position) => {
+    get().deployNode('takeoverNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -3103,6 +3182,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies FaviconNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateTakeoverNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'takeover') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies TakeoverNodeData,
         };
       }),
     }));
@@ -6185,6 +6279,124 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         hashingFaviconIds: {
           ...s.hashingFaviconIds,
           [faviconNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runTakeoverCheckForNode: async (takeoverNodeId) => {
+    const takeoverNode = get().nodes.find((n) => n.id === takeoverNodeId);
+    if (!takeoverNode || takeoverNode.data.kind !== 'takeover') {
+      return { ok: false, error: 'TakeoverNode not found.' };
+    }
+
+    const sanitized = sanitizeSubdomainInput(takeoverNode.data.subdomainInput);
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      checkingTakeoverIds: {
+        ...s.checkingTakeoverIds,
+        [takeoverNodeId]: true,
+      },
+    }));
+
+    try {
+      const result = await runBackendTakeoverCheck({
+        subdomain: sanitized.subdomain,
+      });
+      get().updateTakeoverNodeData(takeoverNodeId, {
+        subdomainInput: result.subdomain,
+        lastResult: result,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Subdomain takeover check failed.',
+      };
+    } finally {
+      set((s) => ({
+        checkingTakeoverIds: {
+          ...s.checkingTakeoverIds,
+          [takeoverNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeTakeoverImpactForNode: async (takeoverNodeId) => {
+    const takeoverNode = get().nodes.find((n) => n.id === takeoverNodeId);
+    if (!takeoverNode || takeoverNode.data.kind !== 'takeover') {
+      return { ok: false, error: 'TakeoverNode not found.' };
+    }
+
+    if (!takeoverNode.data.lastResult) {
+      return {
+        ok: false,
+        error: 'Run a subdomain takeover check first before analyzing impact.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingTakeoverImpactIds: {
+        ...s.analyzingTakeoverImpactIds,
+        [takeoverNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildTakeoverImpactPrompt(takeoverNode.data.lastResult);
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a defensive application security and DNS risk assessment analyst. Explain the security impact, organizational severity, and remediation priority (such as removing dangling DNS CNAME records) of subdomain takeover vulnerabilities objectively.',
+        promptText,
+        images: [],
+      });
+
+      get().updateTakeoverNodeData(takeoverNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze subdomain takeover impact.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingTakeoverImpactIds: {
+          ...s.analyzingTakeoverImpactIds,
+          [takeoverNodeId]: false,
         },
       }));
     }

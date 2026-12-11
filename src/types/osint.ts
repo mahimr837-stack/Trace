@@ -47,6 +47,7 @@ import type { DocMetaResult } from '../utils/docMeta';
 import type { UrlTraceResult } from '../utils/urlTrace';
 import type { PasteSearchResult } from '../utils/pasteIntel';
 import type { FaviconHashResult } from '../utils/faviconHash';
+import type { TakeoverCheckResult } from '../utils/takeoverCheck';
 
 export interface OsintProject {
   id: string;
@@ -467,6 +468,15 @@ export interface FaviconNodeData {
   lastResult: FaviconHashResult | null;
 }
 
+export interface TakeoverNodeData {
+  kind: 'takeover';
+  title: string;
+  subdomainInput: string;
+  lastResult: TakeoverCheckResult | null;
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -508,7 +518,8 @@ export type OsintNodeData =
   | DocMetaNodeData
   | UrlTraceNodeData
   | PasteNodeData
-  | FaviconNodeData;
+  | FaviconNodeData
+  | TakeoverNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -552,7 +563,8 @@ export type DeployableOsintNodeType =
   | 'docMetaNode'
   | 'urlTraceNode'
   | 'pasteNode'
-  | 'faviconNode';
+  | 'faviconNode'
+  | 'takeoverNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

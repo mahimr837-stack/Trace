@@ -157,6 +157,11 @@ import {
   sanitizeFaviconDomain,
 } from './src/utils/faviconHash';
 import { fetchAndHashFavicon } from './src/utils/faviconHashServer';
+import {
+  runSubdomainTakeoverCheck,
+  sanitizeSubdomainInput,
+  TakeoverCheckError,
+} from './src/utils/takeoverCheck';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2745,6 +2750,47 @@ export async function startServer() {
           ? error.message
           : 'Favicon hash calculation failed.';
       console.error(`[api] POST /api/osint/favicon-hash failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Vulnerability Discovery — Subdomain Takeover (Dangling CNAME) check
+  app.post('/api/osint/subdomain-takeover', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { subdomain?: unknown };
+    const sanitized = sanitizeSubdomainInput(body.subdomain);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_SUBDOMAIN',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/subdomain-takeover received (subdomain=${sanitized.subdomain})`,
+    );
+
+    try {
+      const result = await runSubdomainTakeoverCheck({
+        subdomain: sanitized.subdomain,
+        resolveCname: (hostname) => dns.promises.resolveCname(hostname),
+        timeoutMs: 6_000,
+      });
+      console.log(
+        `[api] POST /api/osint/subdomain-takeover succeeded (subdomain=${result.subdomain}, cname=${result.cname ?? 'none'}, provider=${result.provider ?? 'none'}, vulnerable=${result.isVulnerable})`,
+      );
+      res.json(result);
+    } catch (error) {
+      const status = error instanceof TakeoverCheckError ? error.status : 500;
+      const code =
+        error instanceof TakeoverCheckError ? error.code : 'TAKEOVER_CHECK_FAILED';
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Subdomain takeover check failed.';
+      console.error(
+        `[api] POST /api/osint/subdomain-takeover failed: ${message}`,
+      );
       res.status(status).json({ error: message, code });
     }
   });

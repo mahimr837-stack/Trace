@@ -45,6 +45,7 @@ import type {
   UrlTraceNodeData,
   PasteNodeData,
   FaviconNodeData,
+  TakeoverNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -95,6 +96,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'urlTraceNode',
   'pasteNode',
   'faviconNode',
+  'takeoverNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -870,6 +872,25 @@ export function createOsintNode(params: {
         } satisfies FaviconNodeData,
       };
     }
+    case 'takeoverNode': {
+      const count = existingNodes.filter(
+        (n) => n.type === 'takeoverNode',
+      ).length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `takeover-${index}`,
+        type: 'takeoverNode',
+        position: explicitPosition ?? { x: 800, y: 580 + offset },
+        data: {
+          kind: 'takeover',
+          title: `Subdomain Takeover ${index}`,
+          subdomainInput: '',
+          lastResult: null,
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies TakeoverNodeData,
+      };
+    }
   }
 }
 
@@ -942,6 +963,8 @@ export const HANDLE_IDS = {
   PASTE_OUT: 'paste-out',
   FAVICON_IN: 'favicon-in',
   FAVICON_OUT: 'favicon-out',
+  TAKEOVER_IN: 'takeover-in',
+  TAKEOVER_OUT: 'takeover-out',
 } as const;
 
 /**
@@ -1204,6 +1227,8 @@ export function isValidOsintConnection(
   const targetIsPaste = targetNode.type === 'pasteNode';
   const sourceIsFavicon = sourceNode.type === 'faviconNode';
   const targetIsFavicon = targetNode.type === 'faviconNode';
+  const sourceIsTakeover = sourceNode.type === 'takeoverNode';
+  const targetIsTakeover = targetNode.type === 'takeoverNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -2596,6 +2621,57 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromFaviconOut && toTargetPort;
+  }
+
+  // DomainNode / TextNode / SearchNode / WebNode / WhoisNode -> TakeoverNode (TAKEOVER_IN)
+  if (
+    (sourceIsDomain ||
+      sourceIsText ||
+      sourceIsSearch ||
+      sourceIsWeb ||
+      sourceIsWhois) &&
+    targetIsTakeover
+  ) {
+    const expectedOut = sourceIsDomain
+      ? HANDLE_IDS.DOMAIN_OUT
+      : sourceIsText
+        ? HANDLE_IDS.TEXT_OUT
+        : sourceIsSearch
+          ? HANDLE_IDS.SEARCH_OUT
+          : sourceIsWeb
+            ? HANDLE_IDS.WEB_OUT
+            : HANDLE_IDS.WHOIS_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toTakeoverIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.TAKEOVER_IN;
+    return fromSourceOut && toTakeoverIn;
+  }
+
+  // TakeoverNode (TAKEOVER_OUT) -> ChatNode / ResultNode / DomainNode / WebNode
+  if (
+    sourceIsTakeover &&
+    (targetIsChat || targetIsResult || targetIsDomain || targetIsWeb)
+  ) {
+    const fromTakeoverOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.TAKEOVER_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromTakeoverOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsDomain
+        ? HANDLE_IDS.DOMAIN_IN
+        : HANDLE_IDS.WEB_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromTakeoverOut && toTargetPort;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

@@ -599,6 +599,25 @@ function summarizeNodeForDossier(
           : {},
         aiAnalysis: null,
       };
+    case 'takeover':
+      return {
+        ...base,
+        vector: 'Vulnerability Discovery (Subdomain Takeover)',
+        inputs: {
+          subdomain:
+            node.data.lastResult?.subdomain || node.data.subdomainInput || null,
+        },
+        results: node.data.lastResult
+          ? {
+              cname: node.data.lastResult.cname,
+              provider: node.data.lastResult.provider,
+              isVulnerable: node.data.lastResult.isVulnerable,
+              statusMessage: node.data.lastResult.statusMessage,
+              evidence: node.data.lastResult.evidence,
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
     default:
       return {
         ...base,
