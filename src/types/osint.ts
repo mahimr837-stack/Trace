@@ -50,6 +50,7 @@ import type { FaviconHashResult } from '../utils/faviconHash';
 import type { TakeoverCheckResult } from '../utils/takeoverCheck';
 import type { CveRecord } from '../utils/cveSearch';
 import type { S3BucketFinding } from '../utils/s3Scan';
+import type { TwitterIntelResult } from '../utils/twitterIntel';
 
 export interface OsintProject {
   id: string;
@@ -501,6 +502,15 @@ export interface S3NodeData {
   aiModelUsed?: string | null;
 }
 
+export interface TwitterNodeData {
+  kind: 'twitter';
+  title: string;
+  usernameInput: string;
+  lastResult: TwitterIntelResult | null;
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -545,7 +555,8 @@ export type OsintNodeData =
   | FaviconNodeData
   | TakeoverNodeData
   | CveNodeData
-  | S3NodeData;
+  | S3NodeData
+  | TwitterNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -592,7 +603,8 @@ export type DeployableOsintNodeType =
   | 'faviconNode'
   | 'takeoverNode'
   | 'cveNode'
-  | 's3Node';
+  | 's3Node'
+  | 'twitterNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

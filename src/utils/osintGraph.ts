@@ -48,6 +48,7 @@ import type {
   TakeoverNodeData,
   CveNodeData,
   S3NodeData,
+  TwitterNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -101,6 +102,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'takeoverNode',
   'cveNode',
   's3Node',
+  'twitterNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -933,6 +935,25 @@ export function createOsintNode(params: {
         } satisfies S3NodeData,
       };
     }
+    case 'twitterNode': {
+      const count = existingNodes.filter(
+        (n) => n.type === 'twitterNode',
+      ).length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `twitter-${index}`,
+        type: 'twitterNode',
+        position: explicitPosition ?? { x: 920, y: 640 + offset },
+        data: {
+          kind: 'twitter',
+          title: `X / Twitter Intel ${index}`,
+          usernameInput: '',
+          lastResult: null,
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies TwitterNodeData,
+      };
+    }
   }
 }
 
@@ -1012,6 +1033,8 @@ export const HANDLE_IDS = {
   CVE_OUT: 'cve-out',
   S3_IN: 's3-in',
   S3_OUT: 's3-out',
+  TWITTER_IN: 'twitter-in',
+  TWITTER_OUT: 'twitter-out',
 } as const;
 
 /**
@@ -1281,6 +1304,8 @@ export function isValidOsintConnection(
   const targetIsCve = targetNode.type === 'cveNode';
   const sourceIsS3 = sourceNode.type === 's3Node';
   const targetIsS3 = targetNode.type === 's3Node';
+  const sourceIsTwitter = sourceNode.type === 'twitterNode';
+  const targetIsTwitter = targetNode.type === 'twitterNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -2803,6 +2828,69 @@ export function isValidOsintConnection(
       !connection.targetHandle ||
       connection.targetHandle === HANDLE_IDS.RESULT_IN;
     return fromS3Out && toResultIn;
+  }
+
+  // TextNode / IdentityNode / SocialNode / BlueskyNode / CodeNode / SearchNode -> TwitterNode (TWITTER_IN)
+  if (
+    (sourceIsText ||
+      sourceIsIdentity ||
+      sourceIsSocial ||
+      sourceIsBluesky ||
+      sourceIsCode ||
+      sourceIsSearch) &&
+    targetIsTwitter
+  ) {
+    const expectedOut = sourceIsText
+      ? HANDLE_IDS.TEXT_OUT
+      : sourceIsIdentity
+        ? HANDLE_IDS.IDENTITY_OUT
+        : sourceIsSocial
+          ? HANDLE_IDS.SOCIAL_OUT
+          : sourceIsBluesky
+            ? HANDLE_IDS.BLUESKY_OUT
+            : sourceIsCode
+              ? HANDLE_IDS.CODE_OUT
+              : HANDLE_IDS.SEARCH_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toTwitterIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.TWITTER_IN;
+    return fromSourceOut && toTwitterIn;
+  }
+
+  // TwitterNode (TWITTER_OUT) -> ChatNode / ResultNode / IdentityNode / PivotNode / SocialNode / BlueskyNode
+  if (
+    sourceIsTwitter &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsIdentity ||
+      targetIsPivot ||
+      targetIsSocial ||
+      targetIsBluesky)
+  ) {
+    const fromTwitterOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.TWITTER_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromTwitterOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsIdentity
+        ? HANDLE_IDS.IDENTITY_IN
+        : targetIsPivot
+          ? HANDLE_IDS.PIVOT_IN
+          : targetIsSocial
+            ? HANDLE_IDS.SOCIAL_IN
+            : HANDLE_IDS.BLUESKY_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromTwitterOut && toTargetPort;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

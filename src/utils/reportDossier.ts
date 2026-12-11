@@ -653,6 +653,24 @@ function summarizeNodeForDossier(
         },
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 'twitter':
+      return {
+        ...base,
+        vector: 'Social / X (Twitter)',
+        inputs: {
+          username:
+            node.data.lastResult?.profile.username ||
+            node.data.usernameInput ||
+            null,
+        },
+        results: node.data.lastResult
+          ? {
+              profile: node.data.lastResult.profile,
+              recentTweets: node.data.lastResult.tweets.slice(0, 5),
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
     default:
       return {
         ...base,

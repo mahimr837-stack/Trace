@@ -66,6 +66,7 @@ import type {
   TakeoverNodeData,
   CveNodeData,
   S3NodeData,
+  TwitterNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -266,6 +267,11 @@ import {
   runBackendS3Scan,
   sanitizeS3Target,
 } from '../utils/s3Scan';
+import {
+  buildTwitterBehaviorPrompt,
+  runBackendTwitterIntel,
+  sanitizeTwitterUsername,
+} from '../utils/twitterIntel';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -627,6 +633,8 @@ interface CanvasState {
   analyzingCveIds: Record<string, boolean>;
   scanningS3Ids: Record<string, boolean>;
   analyzingS3PostureIds: Record<string, boolean>;
+  analyzingTwitterIds: Record<string, boolean>;
+  analyzingTwitterBehaviorIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -706,6 +714,7 @@ interface CanvasState {
   addTakeoverNode: (position?: { x: number; y: number }) => void;
   addCveNode: (position?: { x: number; y: number }) => void;
   addS3Node: (position?: { x: number; y: number }) => void;
+  addTwitterNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -770,6 +779,10 @@ interface CanvasState {
   ) => void;
   updateCveNodeData: (nodeId: string, patch: Partial<CveNodeData>) => void;
   updateS3NodeData: (nodeId: string, patch: Partial<S3NodeData>) => void;
+  updateTwitterNodeData: (
+    nodeId: string,
+    patch: Partial<TwitterNodeData>,
+  ) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -935,6 +948,12 @@ interface CanvasState {
   analyzeS3PostureForNode: (
     s3NodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runTwitterIntelForNode: (
+    twitterNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeTwitterBehaviorForNode: (
+    twitterNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -1021,6 +1040,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingCveIds: {},
   scanningS3Ids: {},
   analyzingS3PostureIds: {},
+  analyzingTwitterIds: {},
+  analyzingTwitterBehaviorIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -2408,11 +2429,76 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    let pendingTwitterPipeTargetId: string | null = null;
+    if (sourceNode && targetNode && targetNode.data.kind === 'twitter') {
+      let pipedUsername: string | null = null;
+
+      if (sourceNode.data.kind === 'identity') {
+        const raw = (
+          sourceNode.data.lastCheckedQuery || sourceNode.data.query
+        ).trim();
+        const candidate = raw.includes('@') && raw.indexOf('@') > 0
+          ? raw.split('@')[0]
+          : raw;
+        const checked = sanitizeTwitterUsername(candidate);
+        if (checked.valid) pipedUsername = checked.username;
+      } else if (sourceNode.data.kind === 'text') {
+        const rawText = sourceNode.data.rawText || '';
+        const xUrlMatch = rawText.match(
+          /https?:\/\/(?:www\.|mobile\.)?(?:twitter\.com|x\.com)\/([a-zA-Z0-9_]{1,15})\b/i,
+        );
+        const mentionMatch = rawText.match(/(?:^|\s)@([a-zA-Z0-9_]{1,15})\b/);
+        const emailVal =
+          sourceNode.data.selectedByCategory?.emails ??
+          sourceNode.data.extracted?.emails?.[0];
+        const candidate =
+          xUrlMatch?.[1] ||
+          mentionMatch?.[1] ||
+          (emailVal ? emailVal.split('@')[0] : '');
+        const checked = sanitizeTwitterUsername(candidate);
+        if (checked.valid) pipedUsername = checked.username;
+      } else if (sourceNode.data.kind === 'social') {
+        const raw =
+          sourceNode.data.lastResult?.profile.username ||
+          sourceNode.data.usernameInput;
+        const checked = sanitizeTwitterUsername(raw);
+        if (checked.valid) pipedUsername = checked.username;
+      } else if (sourceNode.data.kind === 'bluesky') {
+        const raw = (
+          sourceNode.data.lastResult?.profile.handle ||
+          sourceNode.data.handleInput
+        ).split('.')[0];
+        const checked = sanitizeTwitterUsername(raw);
+        if (checked.valid) pipedUsername = checked.username;
+      }
+
+      if (pipedUsername) {
+        const finalUser = pipedUsername;
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 'twitter') {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              usernameInput: finalUser,
+            } satisfies TwitterNodeData,
+          };
+        });
+        pendingTwitterPipeTargetId = targetNode.id;
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingTwitterPipeTargetId) {
+      void get().runTwitterIntelForNode(pendingTwitterPipeTargetId);
+    }
 
     if (pendingS3PipeTargetId) {
       void get().runS3ScanForNode(pendingS3PipeTargetId);
@@ -2677,6 +2763,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addS3Node: (position) => {
     get().deployNode('s3Node', position);
+  },
+
+  addTwitterNode: (position) => {
+    get().deployNode('twitterNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -3375,6 +3465,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies S3NodeData,
+        };
+      }),
+    }));
+  },
+
+  updateTwitterNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'twitter') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies TwitterNodeData,
         };
       }),
     }));
@@ -6814,6 +6919,124 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingS3PostureIds: {
           ...s.analyzingS3PostureIds,
           [s3NodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runTwitterIntelForNode: async (twitterNodeId) => {
+    const twitterNode = get().nodes.find((n) => n.id === twitterNodeId);
+    if (!twitterNode || twitterNode.data.kind !== 'twitter') {
+      return { ok: false, error: 'TwitterNode not found.' };
+    }
+
+    const sanitized = sanitizeTwitterUsername(twitterNode.data.usernameInput);
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingTwitterIds: {
+        ...s.analyzingTwitterIds,
+        [twitterNodeId]: true,
+      },
+    }));
+
+    try {
+      const result = await runBackendTwitterIntel({
+        username: sanitized.username,
+      });
+      get().updateTwitterNodeData(twitterNodeId, {
+        usernameInput: result.profile.username,
+        lastResult: result,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'X / Twitter intelligence lookup failed.',
+      };
+    } finally {
+      set((s) => ({
+        analyzingTwitterIds: {
+          ...s.analyzingTwitterIds,
+          [twitterNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeTwitterBehaviorForNode: async (twitterNodeId) => {
+    const twitterNode = get().nodes.find((n) => n.id === twitterNodeId);
+    if (!twitterNode || twitterNode.data.kind !== 'twitter') {
+      return { ok: false, error: 'TwitterNode not found.' };
+    }
+
+    if (!twitterNode.data.lastResult) {
+      return {
+        ok: false,
+        error: 'Analyze a Twitter/X profile first before running behavioral profiling.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingTwitterBehaviorIds: {
+        ...s.analyzingTwitterBehaviorIds,
+        [twitterNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildTwitterBehaviorPrompt(twitterNode.data.lastResult);
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a SOCMINT (social media intelligence) behavioral analyst. Derive objective insights on interests, technical proficiency, posting-time patterns, and potential OPSEC exposures strictly from the provided public profile bio and tweets.',
+        promptText,
+        images: [],
+      });
+
+      get().updateTwitterNodeData(twitterNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze behavioral profile.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingTwitterBehaviorIds: {
+          ...s.analyzingTwitterBehaviorIds,
+          [twitterNodeId]: false,
         },
       }));
     }

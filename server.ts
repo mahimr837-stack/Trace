@@ -174,6 +174,12 @@ import {
   S3ScanError,
   sanitizeS3Target,
 } from './src/utils/s3Scan';
+import {
+  MAX_TWITTER_TWEETS,
+  runTwitterSyndicationIntel,
+  sanitizeTwitterUsername,
+  TwitterIntelError,
+} from './src/utils/twitterIntel';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2877,6 +2883,45 @@ export async function startServer() {
       const message =
         error instanceof Error ? error.message : 'S3 bucket scan failed.';
       console.error(`[api] POST /api/osint/s3-scan failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Social Intelligence — X / Twitter Syndication endpoint
+  app.post('/api/osint/twitter-intel', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { username?: unknown };
+    const sanitized = sanitizeTwitterUsername(body.username);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_USERNAME',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/twitter-intel received (username=${sanitized.username})`,
+    );
+
+    try {
+      const result = await runTwitterSyndicationIntel({
+        username: sanitized.username,
+        limit: MAX_TWITTER_TWEETS,
+        timeoutMs: 10_000,
+      });
+      console.log(
+        `[api] POST /api/osint/twitter-intel succeeded (username=${result.profile.username}, tweets=${result.tweets.length})`,
+      );
+      res.json(result);
+    } catch (error) {
+      const status = error instanceof TwitterIntelError ? error.status : 500;
+      const code =
+        error instanceof TwitterIntelError ? error.code : 'TWITTER_INTEL_FAILED';
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'X / Twitter intelligence lookup failed.';
+      console.error(`[api] POST /api/osint/twitter-intel failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });
