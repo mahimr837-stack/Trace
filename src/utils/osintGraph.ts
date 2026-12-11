@@ -44,6 +44,7 @@ import type {
   DocMetaNodeData,
   UrlTraceNodeData,
   PasteNodeData,
+  FaviconNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -93,6 +94,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'docMetaNode',
   'urlTraceNode',
   'pasteNode',
+  'faviconNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -851,6 +853,23 @@ export function createOsintNode(params: {
         } satisfies PasteNodeData,
       };
     }
+    case 'faviconNode': {
+      const count = existingNodes.filter(
+        (n) => n.type === 'faviconNode',
+      ).length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `favicon-${index}`,
+        type: 'faviconNode',
+        position: explicitPosition ?? { x: 760, y: 560 + offset },
+        data: {
+          kind: 'favicon',
+          title: `Favicon Hash ${index}`,
+          domainInput: '',
+          lastResult: null,
+        } satisfies FaviconNodeData,
+      };
+    }
   }
 }
 
@@ -921,6 +940,8 @@ export const HANDLE_IDS = {
   URL_TRACE_OUT: 'url-trace-out',
   PASTE_IN: 'paste-in',
   PASTE_OUT: 'paste-out',
+  FAVICON_IN: 'favicon-in',
+  FAVICON_OUT: 'favicon-out',
 } as const;
 
 /**
@@ -1181,6 +1202,8 @@ export function isValidOsintConnection(
   const targetIsUrlTrace = targetNode.type === 'urlTraceNode';
   const sourceIsPaste = sourceNode.type === 'pasteNode';
   const targetIsPaste = targetNode.type === 'pasteNode';
+  const sourceIsFavicon = sourceNode.type === 'faviconNode';
+  const targetIsFavicon = targetNode.type === 'faviconNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -2522,6 +2545,57 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromPasteOut && toTargetPort;
+  }
+
+  // TextNode / DomainNode / WebNode / SearchNode / WhoisNode -> FaviconNode (FAVICON_IN)
+  if (
+    (sourceIsText ||
+      sourceIsDomain ||
+      sourceIsWeb ||
+      sourceIsSearch ||
+      sourceIsWhois) &&
+    targetIsFavicon
+  ) {
+    const expectedOut = sourceIsText
+      ? HANDLE_IDS.TEXT_OUT
+      : sourceIsDomain
+        ? HANDLE_IDS.DOMAIN_OUT
+        : sourceIsWeb
+          ? HANDLE_IDS.WEB_OUT
+          : sourceIsSearch
+            ? HANDLE_IDS.SEARCH_OUT
+            : HANDLE_IDS.WHOIS_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toFaviconIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.FAVICON_IN;
+    return fromSourceOut && toFaviconIn;
+  }
+
+  // FaviconNode (FAVICON_OUT) -> ShodanNode / ChatNode / ResultNode / DomainNode
+  if (
+    sourceIsFavicon &&
+    (targetIsShodan || targetIsChat || targetIsResult || targetIsDomain)
+  ) {
+    const fromFaviconOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.FAVICON_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromFaviconOut && toChatPort;
+    }
+    const expectedTarget = targetIsShodan
+      ? HANDLE_IDS.SHODAN_IN
+      : targetIsResult
+        ? HANDLE_IDS.RESULT_IN
+        : HANDLE_IDS.DOMAIN_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromFaviconOut && toTargetPort;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

@@ -583,6 +583,22 @@ function summarizeNodeForDossier(
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 'favicon':
+      return {
+        ...base,
+        vector: 'Infrastructure Pivoting (Favicon Hash)',
+        inputs: {
+          domain: node.data.lastResult?.domain || node.data.domainInput || null,
+        },
+        results: node.data.lastResult
+          ? {
+              faviconUrl: node.data.lastResult.faviconUrl,
+              mmh3Hash: node.data.lastResult.hash,
+              md5Hash: node.data.lastResult.md5,
+            }
+          : {},
+        aiAnalysis: null,
+      };
     default:
       return {
         ...base,

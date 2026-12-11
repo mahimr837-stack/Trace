@@ -46,6 +46,7 @@ import type {
 import type { DocMetaResult } from '../utils/docMeta';
 import type { UrlTraceResult } from '../utils/urlTrace';
 import type { PasteSearchResult } from '../utils/pasteIntel';
+import type { FaviconHashResult } from '../utils/faviconHash';
 
 export interface OsintProject {
   id: string;
@@ -459,6 +460,13 @@ export interface PasteNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface FaviconNodeData {
+  kind: 'favicon';
+  title: string;
+  domainInput: string;
+  lastResult: FaviconHashResult | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -499,7 +507,8 @@ export type OsintNodeData =
   | ThreatIntelNodeData
   | DocMetaNodeData
   | UrlTraceNodeData
-  | PasteNodeData;
+  | PasteNodeData
+  | FaviconNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -542,7 +551,8 @@ export type DeployableOsintNodeType =
   | 'threatIntelNode'
   | 'docMetaNode'
   | 'urlTraceNode'
-  | 'pasteNode';
+  | 'pasteNode'
+  | 'faviconNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

@@ -152,6 +152,11 @@ import {
   runPsbdmpPasteSearch,
   sanitizePasteQuery,
 } from './src/utils/pasteIntel';
+import {
+  FaviconHashError,
+  sanitizeFaviconDomain,
+} from './src/utils/faviconHash';
+import { fetchAndHashFavicon } from './src/utils/faviconHashServer';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2702,6 +2707,44 @@ export async function startServer() {
       const message =
         error instanceof Error ? error.message : 'Pastebin archive search failed.';
       console.error(`[api] POST /api/osint/paste-search failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Infrastructure Pivoting — Favicon Hash (Shodan mmh3 + Censys MD5)
+  app.post('/api/osint/favicon-hash', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { domain?: unknown };
+    const sanitized = sanitizeFaviconDomain(body.domain);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_DOMAIN',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/favicon-hash received (domain=${sanitized.domain})`,
+    );
+
+    try {
+      const result = await fetchAndHashFavicon({
+        domain: sanitized.domain,
+        timeoutMs: 10_000,
+      });
+      console.log(
+        `[api] POST /api/osint/favicon-hash succeeded (domain=${result.domain}, hash=${result.hash}, md5=${result.md5}, url=${result.faviconUrl})`,
+      );
+      res.json(result);
+    } catch (error) {
+      const status = error instanceof FaviconHashError ? error.status : 500;
+      const code =
+        error instanceof FaviconHashError ? error.code : 'FAVICON_HASH_FAILED';
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Favicon hash calculation failed.';
+      console.error(`[api] POST /api/osint/favicon-hash failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

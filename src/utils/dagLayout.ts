@@ -58,6 +58,7 @@ const DEFAULT_DIMENSIONS_BY_TYPE: Record<string, NodeDimensions> = {
   docMetaNode: { width: 350, height: 440 },
   urlTraceNode: { width: 360, height: 460 },
   pasteNode: { width: 360, height: 480 },
+  faviconNode: { width: 340, height: 400 },
 };
 
 const FALLBACK_NODE_DIMENSIONS: NodeDimensions = {

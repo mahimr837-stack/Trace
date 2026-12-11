@@ -62,6 +62,7 @@ import type {
   DocMetaNodeData,
   UrlTraceNodeData,
   PasteNodeData,
+  FaviconNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -243,6 +244,10 @@ import {
   runBackendPasteSearch,
   sanitizePasteQuery,
 } from '../utils/pasteIntel';
+import {
+  runBackendFaviconHash,
+  sanitizeFaviconDomain,
+} from '../utils/faviconHash';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -597,6 +602,7 @@ interface CanvasState {
   analyzingUrlContextIds: Record<string, boolean>;
   searchingPasteIds: Record<string, boolean>;
   analyzingPasteLeakIds: Record<string, boolean>;
+  hashingFaviconIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -672,6 +678,7 @@ interface CanvasState {
   addDocMetaNode: (position?: { x: number; y: number }) => void;
   addUrlTraceNode: (position?: { x: number; y: number }) => void;
   addPasteNode: (position?: { x: number; y: number }) => void;
+  addFaviconNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -725,6 +732,10 @@ interface CanvasState {
   updatePasteNodeData: (
     nodeId: string,
     patch: Partial<PasteNodeData>,
+  ) => void;
+  updateFaviconNodeData: (
+    nodeId: string,
+    patch: Partial<FaviconNodeData>,
   ) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
@@ -870,6 +881,9 @@ interface CanvasState {
   analyzePasteLeakForNode: (
     pasteNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runFaviconHashForNode: (
+    faviconNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -949,6 +963,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingUrlContextIds: {},
   searchingPasteIds: {},
   analyzingPasteLeakIds: {},
+  hashingFaviconIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -2119,11 +2134,86 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    let pendingFaviconPipeTargetId: string | null = null;
+    if (sourceNode && targetNode && targetNode.data.kind === 'favicon') {
+      let pipedDomain: string | null = null;
+
+      if (sourceNode.data.kind === 'text') {
+        const resolved = resolveEntityForTargetKind({
+          extracted: sourceNode.data.extracted,
+          selectedByCategory: sourceNode.data.selectedByCategory,
+          targetKind: 'domain',
+        });
+        pipedDomain = resolved?.value ?? null;
+      } else if (sourceNode.data.kind === 'domain') {
+        pipedDomain =
+          (
+            sourceNode.data.lastCheckedDomain || sourceNode.data.domainInput
+          ).trim() || null;
+      } else if (sourceNode.data.kind === 'whois') {
+        pipedDomain =
+          (
+            sourceNode.data.lastResult?.domain || sourceNode.data.domainInput
+          ).trim() || null;
+      } else if (sourceNode.data.kind === 'web') {
+        const rawUrl = (
+          sourceNode.data.lastResult?.url || sourceNode.data.urlInput
+        ).trim();
+        pipedDomain = rawUrl ? extractDomainFromSearchUrl(rawUrl) : null;
+      } else if (sourceNode.data.kind === 'search') {
+        const firstUrl = sourceNode.data.results[0]?.url?.trim();
+        pipedDomain = firstUrl ? extractDomainFromSearchUrl(firstUrl) : null;
+      }
+
+      if (pipedDomain) {
+        const finalDomain = pipedDomain;
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 'favicon') {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              domainInput: finalDomain,
+            } satisfies FaviconNodeData,
+          };
+        });
+        pendingFaviconPipeTargetId = targetNode.id;
+      }
+    }
+
+    if (
+      sourceNode &&
+      sourceNode.data.kind === 'favicon' &&
+      sourceNode.data.lastResult &&
+      targetNode &&
+      targetNode.data.kind === 'shodan'
+    ) {
+      const shodanQuery = `http.favicon.hash:${sourceNode.data.lastResult.hash}`;
+      nextNodes = nextNodes.map((node) => {
+        if (node.id !== targetNode.id || node.data.kind !== 'shodan') {
+          return node;
+        }
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            queryInput: shodanQuery,
+          } satisfies ShodanNodeData,
+        };
+      });
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingFaviconPipeTargetId) {
+      void get().runFaviconHashForNode(pendingFaviconPipeTargetId);
+    }
 
     if (pendingPastePipeTargetId) {
       void get().runPasteSearchForNode(pendingPastePipeTargetId);
@@ -2356,6 +2446,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addPasteNode: (position) => {
     get().deployNode('pasteNode', position);
+  },
+
+  addFaviconNode: (position) => {
+    get().deployNode('faviconNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -2994,6 +3088,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies PasteNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateFaviconNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'favicon') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies FaviconNodeData,
         };
       }),
     }));
@@ -6032,6 +6141,50 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingPasteLeakIds: {
           ...s.analyzingPasteLeakIds,
           [pasteNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runFaviconHashForNode: async (faviconNodeId) => {
+    const faviconNode = get().nodes.find((n) => n.id === faviconNodeId);
+    if (!faviconNode || faviconNode.data.kind !== 'favicon') {
+      return { ok: false, error: 'FaviconNode not found.' };
+    }
+
+    const sanitized = sanitizeFaviconDomain(faviconNode.data.domainInput);
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      hashingFaviconIds: {
+        ...s.hashingFaviconIds,
+        [faviconNodeId]: true,
+      },
+    }));
+
+    try {
+      const result = await runBackendFaviconHash({ domain: sanitized.domain });
+      get().updateFaviconNodeData(faviconNodeId, {
+        domainInput: result.domain,
+        lastResult: result,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Favicon hash calculation failed.',
+      };
+    } finally {
+      set((s) => ({
+        hashingFaviconIds: {
+          ...s.hashingFaviconIds,
+          [faviconNodeId]: false,
         },
       }));
     }
