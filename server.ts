@@ -117,6 +117,12 @@ import {
 } from './src/utils/blueskyIntel';
 import { EmailIntelError } from './src/utils/emailIntel';
 import { runEmailIntel } from './src/utils/emailIntelDns';
+import {
+  MAX_WEB_SEARCH_RESULTS,
+  runDuckDuckGoSearch,
+  sanitizeWebSearchQuery,
+  WebSearchError,
+} from './src/utils/webSearch';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2438,6 +2444,43 @@ export async function startServer() {
           ? error.message
           : 'Email intelligence lookup failed.';
       console.error(`[api] POST /api/osint/email-intel failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Web Search Intelligence endpoint (DuckDuckGo HTML scraper)
+  app.post('/api/osint/search', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { query?: unknown };
+    const sanitized = sanitizeWebSearchQuery(body.query);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_QUERY',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/search received (query=${sanitized.query.slice(0, 120)})`,
+    );
+
+    try {
+      const results = await runDuckDuckGoSearch({
+        query: sanitized.query,
+        limit: MAX_WEB_SEARCH_RESULTS,
+        timeoutMs: 10_000,
+      });
+      console.log(
+        `[api] POST /api/osint/search succeeded (results=${results.length})`,
+      );
+      res.json(results);
+    } catch (error) {
+      const status = error instanceof WebSearchError ? error.status : 500;
+      const code =
+        error instanceof WebSearchError ? error.code : 'WEB_SEARCH_FAILED';
+      const message =
+        error instanceof Error ? error.message : 'Web search failed.';
+      console.error(`[api] POST /api/osint/search failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

@@ -38,6 +38,7 @@ import type {
   SocialNodeData,
   BlueskyNodeData,
   EmailNodeData,
+  SearchNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -81,6 +82,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'socialNode',
   'blueskyNode',
   'emailNode',
+  'searchNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -730,6 +732,23 @@ export function createOsintNode(params: {
         } satisfies EmailNodeData,
       };
     }
+    case 'searchNode': {
+      const count = existingNodes.filter((n) => n.type === 'searchNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `search-${index}`,
+        type: 'searchNode',
+        position: explicitPosition ?? { x: 180, y: 360 + offset },
+        data: {
+          kind: 'search',
+          title: `Web Search ${index}`,
+          query: '',
+          lastCheckedQuery: null,
+          hasSearched: false,
+          results: [],
+        } satisfies SearchNodeData,
+      };
+    }
   }
 }
 
@@ -789,6 +808,7 @@ export const HANDLE_IDS = {
   BLUESKY_OUT: 'bluesky-out',
   EMAIL_IN: 'email-in',
   EMAIL_OUT: 'email-out',
+  SEARCH_OUT: 'search-out',
 } as const;
 
 /**
@@ -1038,6 +1058,7 @@ export function isValidOsintConnection(
   const targetIsBluesky = targetNode.type === 'blueskyNode';
   const sourceIsEmail = sourceNode.type === 'emailNode';
   const targetIsEmail = targetNode.type === 'emailNode';
+  const sourceIsSearch = sourceNode.type === 'searchNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -2074,6 +2095,24 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromEmailOut && toTargetPort;
+  }
+
+  // SearchNode (SEARCH_OUT) -> DomainNode / WebNode / ArchiveNode
+  if (
+    sourceIsSearch &&
+    (targetIsDomain || targetIsWeb || targetIsArchive)
+  ) {
+    const fromSearchOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.SEARCH_OUT;
+    const expectedTarget = targetIsDomain
+      ? HANDLE_IDS.DOMAIN_IN
+      : targetIsWeb
+        ? HANDLE_IDS.WEB_IN
+        : HANDLE_IDS.ARCHIVE_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromSearchOut && toTargetPort;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

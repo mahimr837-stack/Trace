@@ -52,6 +52,7 @@ const DEFAULT_DIMENSIONS_BY_TYPE: Record<string, NodeDimensions> = {
   blueskyNode: { width: 340, height: 460 },
   archiveNode: { width: 340, height: 460 },
   emailNode: { width: 340, height: 460 },
+  searchNode: { width: 360, height: 440 },
 };
 
 const FALLBACK_NODE_DIMENSIONS: NodeDimensions = {

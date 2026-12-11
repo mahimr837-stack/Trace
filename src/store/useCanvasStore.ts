@@ -56,6 +56,7 @@ import type {
   SocialNodeData,
   BlueskyNodeData,
   EmailNodeData,
+  SearchNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -204,6 +205,11 @@ import {
   runBackendEmailIntel,
   validateEmailInput,
 } from '../utils/emailIntel';
+import {
+  extractDomainFromSearchUrl,
+  runBackendWebSearch,
+  sanitizeWebSearchQuery,
+} from '../utils/webSearch';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -547,6 +553,7 @@ interface CanvasState {
   analyzingBlueskyBehaviorIds: Record<string, boolean>;
   analyzingEmailIds: Record<string, boolean>;
   analyzingEmailContextIds: Record<string, boolean>;
+  searchingWebIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -616,6 +623,7 @@ interface CanvasState {
   addSocialNode: (position?: { x: number; y: number }) => void;
   addBlueskyNode: (position?: { x: number; y: number }) => void;
   addEmailNode: (position?: { x: number; y: number }) => void;
+  addSearchNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -652,6 +660,7 @@ interface CanvasState {
   updateSocialNodeData: (nodeId: string, patch: Partial<SocialNodeData>) => void;
   updateBlueskyNodeData: (nodeId: string, patch: Partial<BlueskyNodeData>) => void;
   updateEmailNodeData: (nodeId: string, patch: Partial<EmailNodeData>) => void;
+  updateSearchNodeData: (nodeId: string, patch: Partial<SearchNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -763,6 +772,9 @@ interface CanvasState {
   analyzeEmailContextForNode: (
     emailNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runWebSearchForNode: (
+    searchNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -831,6 +843,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingBlueskyBehaviorIds: {},
   analyzingEmailIds: {},
   analyzingEmailContextIds: {},
+  searchingWebIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1671,11 +1684,95 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    let pendingSearchPipeTrigger: {
+      targetId: string;
+      kind: 'domain' | 'web' | 'archive';
+    } | null = null;
+
+    if (
+      sourceNode &&
+      sourceNode.data.kind === 'search' &&
+      targetNode &&
+      (targetNode.data.kind === 'domain' ||
+        targetNode.data.kind === 'web' ||
+        targetNode.data.kind === 'archive')
+    ) {
+      const firstUrl = sourceNode.data.results[0]?.url?.trim();
+      if (firstUrl) {
+        if (targetNode.data.kind === 'domain') {
+          const domain = extractDomainFromSearchUrl(firstUrl);
+          if (domain) {
+            nextNodes = nextNodes.map((node) => {
+              if (node.id !== targetNode.id || node.data.kind !== 'domain') {
+                return node;
+              }
+              return {
+                ...node,
+                data: {
+                  ...node.data,
+                  domainInput: domain,
+                } satisfies DomainNodeData,
+              };
+            });
+            pendingSearchPipeTrigger = {
+              targetId: targetNode.id,
+              kind: 'domain',
+            };
+          }
+        } else if (targetNode.data.kind === 'web') {
+          nextNodes = nextNodes.map((node) => {
+            if (node.id !== targetNode.id || node.data.kind !== 'web') {
+              return node;
+            }
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                urlInput: firstUrl,
+              } satisfies WebNodeData,
+            };
+          });
+          pendingSearchPipeTrigger = {
+            targetId: targetNode.id,
+            kind: 'web',
+          };
+        } else if (targetNode.data.kind === 'archive') {
+          nextNodes = nextNodes.map((node) => {
+            if (node.id !== targetNode.id || node.data.kind !== 'archive') {
+              return node;
+            }
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                urlInput: firstUrl,
+              } satisfies ArchiveNodeData,
+            };
+          });
+          pendingSearchPipeTrigger = {
+            targetId: targetNode.id,
+            kind: 'archive',
+          };
+        }
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingSearchPipeTrigger) {
+      const { targetId, kind } = pendingSearchPipeTrigger;
+      if (kind === 'domain') {
+        void get().runDomainReconForNode(targetId);
+      } else if (kind === 'web') {
+        void get().runWebReconForNode(targetId);
+      } else if (kind === 'archive') {
+        void get().runArchiveForNode(targetId);
+      }
+    }
 
     if (pendingEmailPipeTargetId) {
       void get().runEmailIntelForNode(pendingEmailPipeTargetId);
@@ -1851,6 +1948,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addEmailNode: (position) => {
     get().deployNode('emailNode', position);
+  },
+
+  addSearchNode: (position) => {
+    get().deployNode('searchNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -2399,6 +2500,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies EmailNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateSearchNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'search') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies SearchNodeData,
         };
       }),
     }));
@@ -4817,6 +4933,44 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
           ...s.analyzingBlueskyBehaviorIds,
           [blueskyNodeId]: false,
         },
+      }));
+    }
+  },
+
+  runWebSearchForNode: async (searchNodeId) => {
+    const searchNode = get().nodes.find((n) => n.id === searchNodeId);
+    if (!searchNode || searchNode.data.kind !== 'search') {
+      return { ok: false, error: 'SearchNode not found.' };
+    }
+
+    const sanitized = sanitizeWebSearchQuery(searchNode.data.query);
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      searchingWebIds: { ...s.searchingWebIds, [searchNodeId]: true },
+    }));
+
+    try {
+      const results = await runBackendWebSearch({ query: sanitized.query });
+      get().updateSearchNodeData(searchNodeId, {
+        query: sanitized.query,
+        lastCheckedQuery: sanitized.query,
+        hasSearched: true,
+        results,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error ? error.message : 'Web search failed.',
+      };
+    } finally {
+      set((s) => ({
+        searchingWebIds: { ...s.searchingWebIds, [searchNodeId]: false },
       }));
     }
   },

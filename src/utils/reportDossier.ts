@@ -461,6 +461,23 @@ function summarizeNodeForDossier(
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 'search':
+      return {
+        ...base,
+        vector: 'Web Search Intelligence',
+        inputs: {
+          query: node.data.lastCheckedQuery || node.data.query || null,
+        },
+        results: {
+          resultCount: node.data.results.length,
+          results: node.data.results.slice(0, 10).map((item) => ({
+            title: item.title,
+            url: item.url,
+            snippet: item.snippet,
+          })),
+        },
+        aiAnalysis: null,
+      };
     default:
       return {
         ...base,

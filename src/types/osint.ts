@@ -37,6 +37,7 @@ import type {
   EmailIntelMode,
   EmailIntelResult,
 } from '../utils/emailIntel';
+import type { WebSearchResult } from '../utils/webSearch';
 
 export interface OsintProject {
   id: string;
@@ -395,6 +396,15 @@ export interface EmailNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface SearchNodeData {
+  kind: 'search';
+  title: string;
+  query: string;
+  lastCheckedQuery?: string | null;
+  hasSearched?: boolean;
+  results: WebSearchResult[];
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -429,7 +439,8 @@ export type OsintNodeData =
   | ReportNodeData
   | SocialNodeData
   | BlueskyNodeData
-  | EmailNodeData;
+  | EmailNodeData
+  | SearchNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -466,7 +477,8 @@ export type DeployableOsintNodeType =
   | 'reportNode'
   | 'socialNode'
   | 'blueskyNode'
-  | 'emailNode';
+  | 'emailNode'
+  | 'searchNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];
