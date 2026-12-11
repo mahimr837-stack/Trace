@@ -57,6 +57,7 @@ import type {
   BlueskyNodeData,
   EmailNodeData,
   SearchNodeData,
+  WhoisNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -210,6 +211,11 @@ import {
   runBackendWebSearch,
   sanitizeWebSearchQuery,
 } from '../utils/webSearch';
+import {
+  buildWhoisRiskPrompt,
+  runBackendWhoisLookup,
+  sanitizeWhoisDomain,
+} from '../utils/whoisIntel';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -554,6 +560,8 @@ interface CanvasState {
   analyzingEmailIds: Record<string, boolean>;
   analyzingEmailContextIds: Record<string, boolean>;
   searchingWebIds: Record<string, boolean>;
+  lookingUpWhoisIds: Record<string, boolean>;
+  analyzingWhoisRiskIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -624,6 +632,7 @@ interface CanvasState {
   addBlueskyNode: (position?: { x: number; y: number }) => void;
   addEmailNode: (position?: { x: number; y: number }) => void;
   addSearchNode: (position?: { x: number; y: number }) => void;
+  addWhoisNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -661,6 +670,7 @@ interface CanvasState {
   updateBlueskyNodeData: (nodeId: string, patch: Partial<BlueskyNodeData>) => void;
   updateEmailNodeData: (nodeId: string, patch: Partial<EmailNodeData>) => void;
   updateSearchNodeData: (nodeId: string, patch: Partial<SearchNodeData>) => void;
+  updateWhoisNodeData: (nodeId: string, patch: Partial<WhoisNodeData>) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
     videoNodeId: string,
@@ -775,6 +785,12 @@ interface CanvasState {
   runWebSearchForNode: (
     searchNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runWhoisLookupForNode: (
+    whoisNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeWhoisRegistrationForNode: (
+    whoisNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -844,6 +860,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingEmailIds: {},
   analyzingEmailContextIds: {},
   searchingWebIds: {},
+  lookingUpWhoisIds: {},
+  analyzingWhoisRiskIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -1684,9 +1702,38 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    let pendingWhoisPipeTargetId: string | null = null;
+    if (
+      sourceNode &&
+      sourceNode.data.kind === 'text' &&
+      targetNode &&
+      targetNode.data.kind === 'whois'
+    ) {
+      const resolvedDomain = resolveEntityForTargetKind({
+        extracted: sourceNode.data.extracted,
+        selectedByCategory: sourceNode.data.selectedByCategory,
+        targetKind: 'domain',
+      });
+      if (resolvedDomain?.value) {
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 'whois') {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              domainInput: resolvedDomain.value,
+            } satisfies WhoisNodeData,
+          };
+        });
+        pendingWhoisPipeTargetId = targetNode.id;
+      }
+    }
+
     let pendingSearchPipeTrigger: {
       targetId: string;
-      kind: 'domain' | 'web' | 'archive';
+      kind: 'domain' | 'web' | 'archive' | 'whois';
     } | null = null;
 
     if (
@@ -1695,7 +1742,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       targetNode &&
       (targetNode.data.kind === 'domain' ||
         targetNode.data.kind === 'web' ||
-        targetNode.data.kind === 'archive')
+        targetNode.data.kind === 'archive' ||
+        targetNode.data.kind === 'whois')
     ) {
       const firstUrl = sourceNode.data.results[0]?.url?.trim();
       if (firstUrl) {
@@ -1717,6 +1765,26 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             pendingSearchPipeTrigger = {
               targetId: targetNode.id,
               kind: 'domain',
+            };
+          }
+        } else if (targetNode.data.kind === 'whois') {
+          const domain = extractDomainFromSearchUrl(firstUrl);
+          if (domain) {
+            nextNodes = nextNodes.map((node) => {
+              if (node.id !== targetNode.id || node.data.kind !== 'whois') {
+                return node;
+              }
+              return {
+                ...node,
+                data: {
+                  ...node.data,
+                  domainInput: domain,
+                } satisfies WhoisNodeData,
+              };
+            });
+            pendingSearchPipeTrigger = {
+              targetId: targetNode.id,
+              kind: 'whois',
             };
           }
         } else if (targetNode.data.kind === 'web') {
@@ -1763,10 +1831,16 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
 
+    if (pendingWhoisPipeTargetId) {
+      void get().runWhoisLookupForNode(pendingWhoisPipeTargetId);
+    }
+
     if (pendingSearchPipeTrigger) {
       const { targetId, kind } = pendingSearchPipeTrigger;
       if (kind === 'domain') {
         void get().runDomainReconForNode(targetId);
+      } else if (kind === 'whois') {
+        void get().runWhoisLookupForNode(targetId);
       } else if (kind === 'web') {
         void get().runWebReconForNode(targetId);
       } else if (kind === 'archive') {
@@ -1952,6 +2026,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addSearchNode: (position) => {
     get().deployNode('searchNode', position);
+  },
+
+  addWhoisNode: (position) => {
+    get().deployNode('whoisNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -2515,6 +2593,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies SearchNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateWhoisNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'whois') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies WhoisNodeData,
         };
       }),
     }));
@@ -4971,6 +5064,116 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     } finally {
       set((s) => ({
         searchingWebIds: { ...s.searchingWebIds, [searchNodeId]: false },
+      }));
+    }
+  },
+
+  runWhoisLookupForNode: async (whoisNodeId) => {
+    const whoisNode = get().nodes.find((n) => n.id === whoisNodeId);
+    if (!whoisNode || whoisNode.data.kind !== 'whois') {
+      return { ok: false, error: 'WhoisNode not found.' };
+    }
+
+    const sanitized = sanitizeWhoisDomain(whoisNode.data.domainInput);
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      lookingUpWhoisIds: { ...s.lookingUpWhoisIds, [whoisNodeId]: true },
+    }));
+
+    try {
+      const result = await runBackendWhoisLookup({ domain: sanitized.domain });
+      get().updateWhoisNodeData(whoisNodeId, {
+        domainInput: result.domain,
+        lastResult: result,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'WHOIS / RDAP lookup failed.',
+      };
+    } finally {
+      set((s) => ({
+        lookingUpWhoisIds: { ...s.lookingUpWhoisIds, [whoisNodeId]: false },
+      }));
+    }
+  },
+
+  analyzeWhoisRegistrationForNode: async (whoisNodeId) => {
+    const whoisNode = get().nodes.find((n) => n.id === whoisNodeId);
+    if (!whoisNode || whoisNode.data.kind !== 'whois') {
+      return { ok: false, error: 'WhoisNode not found.' };
+    }
+
+    if (!whoisNode.data.lastResult) {
+      return {
+        ok: false,
+        error: 'Run a WHOIS / RDAP lookup first before analyzing registration risk.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingWhoisRiskIds: {
+        ...s.analyzingWhoisRiskIds,
+        [whoisNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildWhoisRiskPrompt(whoisNode.data.lastResult);
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are an OSINT domain intelligence and cyber threat analyst. Evaluate RDAP / WHOIS domain registration records objectively to assess domain age, privacy protection, registrar reputation, lifecycle risk, and potential phishing or disposable infrastructure indicators.',
+        promptText,
+        images: [],
+      });
+
+      get().updateWhoisNodeData(whoisNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze domain registration risk.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingWhoisRiskIds: {
+          ...s.analyzingWhoisRiskIds,
+          [whoisNodeId]: false,
+        },
       }));
     }
   },

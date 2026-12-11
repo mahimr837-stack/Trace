@@ -38,6 +38,7 @@ import type {
   EmailIntelResult,
 } from '../utils/emailIntel';
 import type { WebSearchResult } from '../utils/webSearch';
+import type { WhoisLookupResult } from '../utils/whoisIntel';
 
 export interface OsintProject {
   id: string;
@@ -405,6 +406,15 @@ export interface SearchNodeData {
   results: WebSearchResult[];
 }
 
+export interface WhoisNodeData {
+  kind: 'whois';
+  title: string;
+  domainInput: string;
+  lastResult: WhoisLookupResult | null;
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -440,7 +450,8 @@ export type OsintNodeData =
   | SocialNodeData
   | BlueskyNodeData
   | EmailNodeData
-  | SearchNodeData;
+  | SearchNodeData
+  | WhoisNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -478,7 +489,8 @@ export type DeployableOsintNodeType =
   | 'socialNode'
   | 'blueskyNode'
   | 'emailNode'
-  | 'searchNode';
+  | 'searchNode'
+  | 'whoisNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

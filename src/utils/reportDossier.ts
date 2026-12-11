@@ -478,6 +478,30 @@ function summarizeNodeForDossier(
         },
         aiAnalysis: null,
       };
+    case 'whois':
+      return {
+        ...base,
+        vector: 'Domain Registration (RDAP)',
+        inputs: {
+          domain: node.data.lastResult?.domain || node.data.domainInput || null,
+        },
+        results: node.data.lastResult
+          ? {
+              domain: node.data.lastResult.domain,
+              registrar: node.data.lastResult.registrar,
+              creationDate: node.data.lastResult.creationDate,
+              expirationDate: node.data.lastResult.expirationDate,
+              lastChangedDate: node.data.lastResult.lastChangedDate,
+              registrantOrg: node.data.lastResult.isPrivacyProtected
+                ? 'REDACTED'
+                : node.data.lastResult.registrantOrg,
+              isPrivacyProtected: node.data.lastResult.isPrivacyProtected,
+              statuses: node.data.lastResult.statuses,
+              nameservers: node.data.lastResult.nameservers,
+            }
+          : {},
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
     default:
       return {
         ...base,

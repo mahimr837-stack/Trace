@@ -39,6 +39,7 @@ import type {
   BlueskyNodeData,
   EmailNodeData,
   SearchNodeData,
+  WhoisNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -83,6 +84,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'blueskyNode',
   'emailNode',
   'searchNode',
+  'whoisNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -749,6 +751,23 @@ export function createOsintNode(params: {
         } satisfies SearchNodeData,
       };
     }
+    case 'whoisNode': {
+      const count = existingNodes.filter((n) => n.type === 'whoisNode').length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `whois-${index}`,
+        type: 'whoisNode',
+        position: explicitPosition ?? { x: 520, y: 420 + offset },
+        data: {
+          kind: 'whois',
+          title: `WHOIS / RDAP ${index}`,
+          domainInput: '',
+          lastResult: null,
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies WhoisNodeData,
+      };
+    }
   }
 }
 
@@ -809,6 +828,8 @@ export const HANDLE_IDS = {
   EMAIL_IN: 'email-in',
   EMAIL_OUT: 'email-out',
   SEARCH_OUT: 'search-out',
+  WHOIS_IN: 'whois-in',
+  WHOIS_OUT: 'whois-out',
 } as const;
 
 /**
@@ -1059,6 +1080,8 @@ export function isValidOsintConnection(
   const sourceIsEmail = sourceNode.type === 'emailNode';
   const targetIsEmail = targetNode.type === 'emailNode';
   const sourceIsSearch = sourceNode.type === 'searchNode';
+  const sourceIsWhois = sourceNode.type === 'whoisNode';
+  const targetIsWhois = targetNode.type === 'whoisNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -1845,11 +1868,12 @@ export function isValidOsintConnection(
     return fromGeoOut && toTargetPort;
   }
 
-  // TextNode (TEXT_OUT) -> IdentityNode / DomainNode / IpIntelNode / CryptoNode / PhoneNode
+  // TextNode (TEXT_OUT) -> IdentityNode / DomainNode / WhoisNode / IpIntelNode / CryptoNode / PhoneNode
   if (
     sourceIsText &&
     (targetIsIdentity ||
       targetIsDomain ||
+      targetIsWhois ||
       targetIsIpIntel ||
       targetIsCrypto ||
       targetIsPhone)
@@ -1861,11 +1885,13 @@ export function isValidOsintConnection(
       ? HANDLE_IDS.IDENTITY_IN
       : targetIsDomain
         ? HANDLE_IDS.DOMAIN_IN
-        : targetIsIpIntel
-          ? HANDLE_IDS.IP_INTEL_IN
-          : targetIsCrypto
-            ? HANDLE_IDS.CRYPTO_IN
-            : HANDLE_IDS.PHONE_IN;
+        : targetIsWhois
+          ? HANDLE_IDS.WHOIS_IN
+          : targetIsIpIntel
+            ? HANDLE_IDS.IP_INTEL_IN
+            : targetIsCrypto
+              ? HANDLE_IDS.CRYPTO_IN
+              : HANDLE_IDS.PHONE_IN;
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromTextOut && toTargetPort;
@@ -2097,10 +2123,10 @@ export function isValidOsintConnection(
     return fromEmailOut && toTargetPort;
   }
 
-  // SearchNode (SEARCH_OUT) -> DomainNode / WebNode / ArchiveNode
+  // SearchNode (SEARCH_OUT) -> DomainNode / WebNode / ArchiveNode / WhoisNode
   if (
     sourceIsSearch &&
-    (targetIsDomain || targetIsWeb || targetIsArchive)
+    (targetIsDomain || targetIsWeb || targetIsArchive || targetIsWhois)
   ) {
     const fromSearchOut =
       !connection.sourceHandle ||
@@ -2109,10 +2135,58 @@ export function isValidOsintConnection(
       ? HANDLE_IDS.DOMAIN_IN
       : targetIsWeb
         ? HANDLE_IDS.WEB_IN
-        : HANDLE_IDS.ARCHIVE_IN;
+        : targetIsArchive
+          ? HANDLE_IDS.ARCHIVE_IN
+          : HANDLE_IDS.WHOIS_IN;
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromSearchOut && toTargetPort;
+  }
+
+  // DomainNode / WebNode / EmailNode -> WhoisNode (WHOIS_IN)
+  if ((sourceIsDomain || sourceIsWeb || sourceIsEmail) && targetIsWhois) {
+    const expectedOut = sourceIsDomain
+      ? HANDLE_IDS.DOMAIN_OUT
+      : sourceIsWeb
+        ? HANDLE_IDS.WEB_OUT
+        : HANDLE_IDS.EMAIL_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toWhoisIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.WHOIS_IN;
+    return fromSourceOut && toWhoisIn;
+  }
+
+  // WhoisNode (WHOIS_OUT) -> ChatNode / ResultNode / DomainNode / WebNode / ArchiveNode
+  if (
+    sourceIsWhois &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsDomain ||
+      targetIsWeb ||
+      targetIsArchive)
+  ) {
+    const fromWhoisOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.WHOIS_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromWhoisOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsDomain
+        ? HANDLE_IDS.DOMAIN_IN
+        : targetIsWeb
+          ? HANDLE_IDS.WEB_IN
+          : HANDLE_IDS.ARCHIVE_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromWhoisOut && toTargetPort;
   }
 
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)

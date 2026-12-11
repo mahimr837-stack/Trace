@@ -123,6 +123,11 @@ import {
   sanitizeWebSearchQuery,
   WebSearchError,
 } from './src/utils/webSearch';
+import {
+  runRdapDomainLookup,
+  sanitizeWhoisDomain,
+  WhoisLookupError,
+} from './src/utils/whoisIntel';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -2481,6 +2486,44 @@ export async function startServer() {
       const message =
         error instanceof Error ? error.message : 'Web search failed.';
       console.error(`[api] POST /api/osint/search failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Domain Registration Intelligence endpoint (RDAP via rdap.org)
+  app.post('/api/osint/whois-lookup', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { domain?: unknown };
+    const sanitized = sanitizeWhoisDomain(body.domain);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_DOMAIN',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/whois-lookup received (domain=${sanitized.domain})`,
+    );
+
+    try {
+      const result = await runRdapDomainLookup({
+        domain: sanitized.domain,
+        timeoutMs: 10_000,
+      });
+      console.log(
+        `[api] POST /api/osint/whois-lookup succeeded (domain=${result.domain}, registrar=${result.registrar ?? 'n/a'}, privacy=${result.isPrivacyProtected})`,
+      );
+      res.json(result);
+    } catch (error) {
+      const status = error instanceof WhoisLookupError ? error.status : 500;
+      const code =
+        error instanceof WhoisLookupError ? error.code : 'WHOIS_LOOKUP_FAILED';
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'WHOIS / RDAP lookup failed.';
+      console.error(`[api] POST /api/osint/whois-lookup failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });
