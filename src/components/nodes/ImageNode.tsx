@@ -20,6 +20,7 @@ import {
   Link2,
   Loader2,
   MapPin,
+  ScanFace,
   Search,
   Sparkles,
   Upload,
@@ -105,6 +106,7 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
   const [reverseSearchError, setReverseSearchError] = useState<string | null>(
     null,
   );
+  const [showPimEyesPrompt, setShowPimEyesPrompt] = useState(false);
 
   const hasValidImage = Boolean(data.imageUrl) && !imageError;
   const metaSignature = useMemo(
@@ -120,6 +122,7 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
     setSelectionRect(null);
     setMetaError(null);
     setReverseSearchError(null);
+    setShowPimEyesPrompt(false);
     setAiError(null);
   }, [data.imageUrl]);
 
@@ -295,6 +298,11 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
     } finally {
       setIsRunningReverseSearch(false);
     }
+  };
+
+  const handleOpenPimEyes = () => {
+    setShowPimEyesPrompt(true);
+    window.open('https://pimeyes.com/en', '_blank', 'noopener,noreferrer');
   };
 
   const handleAnalyzeReverseSearch = async () => {
@@ -1197,6 +1205,39 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
                 </>
               )}
             </button>
+
+            {/* PimEyes Facial Recognition Deep-Link */}
+            <button
+              type="button"
+              onClick={handleOpenPimEyes}
+              data-testid={`pimeyes-search-btn-${id}`}
+              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-xs font-medium text-gray-200 transition-colors hover:bg-gray-800 cursor-pointer"
+            >
+              <ScanFace className="h-3.5 w-3.5 text-gray-400" />
+              <span>Search PimEyes (Faces)</span>
+              <ExternalLink className="h-3 w-3 text-gray-500" />
+            </button>
+
+            {showPimEyesPrompt && (
+              <div
+                role="status"
+                data-testid={`pimeyes-prompt-${id}`}
+                className="flex items-start justify-between gap-2 rounded-md border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-[11px] leading-relaxed text-gray-300"
+              >
+                <span>
+                  Upload your image to PimEyes manually to search for facial
+                  matches.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowPimEyesPrompt(false)}
+                  aria-label="Dismiss PimEyes notice"
+                  className="shrink-0 text-[10px] text-gray-500 hover:text-gray-300 cursor-pointer"
+                >
+                  ×
+                </button>
+              </div>
+            )}
 
             {reverseSearchError && (
               <p
