@@ -190,6 +190,144 @@ describe('entityMapper Mermaid graph generation', () => {
       'graph TD\n  Empty["No upstream entities connected"]',
     );
   });
+
+  it('maps DocMetaNode, BikroyNode, BdjobsNode, and TelegramGlobalNode relationships cleanly', () => {
+    const docMetaNode: OsintNode = {
+      id: 'doc-1',
+      type: 'docMetaNode',
+      position: { x: 0, y: 0 },
+      data: {
+        kind: 'docMeta',
+        title: 'Doc Metadata',
+        urlInput: 'https://example.org/document.pdf',
+        lastResult: {
+          url: 'https://example.org/document.pdf',
+          fileName: 'document.pdf',
+          fileSizeBytes: 42000,
+          pageCount: 1,
+          author: 'tanvir_ops',
+          creator: 'Canon ScanGear',
+          producer: null,
+          creationDate: null,
+          modDate: null,
+          title: null,
+          subject: null,
+          isScanned: true,
+          ocrText: 'NID 1993269123456 - Tanvir Ahmed',
+        },
+      },
+    };
+
+    const telegramNode: OsintNode = {
+      id: 'tg-2',
+      type: 'telegramGlobalNode',
+      position: { x: 200, y: 0 },
+      data: {
+        kind: 'telegramGlobal',
+        title: 'Telegram Search',
+        queryInput: '01712345678',
+        lastCheckedQuery: '01712345678',
+        hasSearched: true,
+        results: [
+          {
+            channelName: 'BD Telecom Dump',
+            messageText: '01712345678 leaked record',
+            date: '2026-05-01T10:00:00.000Z',
+            senderId: '771122',
+          },
+        ],
+      },
+    };
+
+    const bikroyNode: OsintNode = {
+      id: 'bikroy-3',
+      type: 'bikroyNode',
+      position: { x: 400, y: 0 },
+      data: {
+        kind: 'bikroy',
+        title: 'Bikroy Search',
+        queryInput: '01712345678',
+        lastCheckedQuery: '01712345678',
+        hasSearched: true,
+        results: [
+          {
+            title: 'MacBook Pro M3',
+            url: 'https://bikroy.com/en/ad/macbook-pro',
+            price: 'Tk 145,000',
+            location: 'Uttara, Dhaka',
+            seller: 'TechHub BD',
+          },
+        ],
+      },
+    };
+
+    const bdjobsNode: OsintNode = {
+      id: 'bdjobs-4',
+      type: 'bdjobsNode',
+      position: { x: 600, y: 0 },
+      data: {
+        kind: 'bdjobs',
+        title: 'BDJobs Search',
+        queryInput: 'Acme Bangla Ltd',
+        lastCheckedQuery: 'Acme Bangla Ltd',
+        hasSearched: true,
+        results: [
+          {
+            jobTitle: 'SOC Analyst',
+            company: 'Acme Bangla Ltd',
+            location: 'Banani, Dhaka',
+            deadline: '15 Dec 2026',
+            url: 'https://jobs.bdjobs.com/jobdetails.asp?id=999',
+          },
+        ],
+      },
+    };
+
+    const diagram = generateMermaidGraph([
+      docMetaNode,
+      telegramNode,
+      bikroyNode,
+      bdjobsNode,
+    ]);
+
+    assert.ok(diagram.includes('DocMeta: document.pdf'));
+    assert.ok(diagram.includes('-->|OCR Text|'));
+    assert.ok(diagram.includes('NID 1993269123456 - Tanvir Ahmed'));
+    assert.ok(diagram.includes('TelegramGlobal: 01712345678'));
+    assert.ok(diagram.includes('-->|Leaked in|'));
+    assert.ok(diagram.includes('Channel: BD Telecom Dump'));
+    assert.ok(diagram.includes('-->|Listed on Bikroy|'));
+    assert.ok(diagram.includes('Listing: MacBook Pro M3'));
+    assert.ok(diagram.includes('-->|Job Posting|'));
+    assert.ok(diagram.includes('Role: SOC Analyst'));
+
+    // Also verify explicit handle connections to MAPPER_IN
+    const mapper = createOsintNode({
+      nodeType: 'mapperNode',
+      index: 99,
+      existingNodes: [],
+    });
+    for (const [src, handle] of [
+      [docMetaNode, HANDLE_IDS.DOC_META_OUT],
+      [telegramNode, HANDLE_IDS.TELEGRAM_GLOBAL_OUT],
+      [bikroyNode, HANDLE_IDS.BIKROY_OUT],
+      [bdjobsNode, HANDLE_IDS.BDJOBS_OUT],
+    ] as const) {
+      assert.equal(
+        isValidOsintConnection(
+          {
+            source: src.id,
+            sourceHandle: handle,
+            target: mapper.id,
+            targetHandle: HANDLE_IDS.MAPPER_IN,
+          },
+          [src, mapper],
+        ),
+        true,
+        `Expected ${src.type} (${handle}) -> MAPPER_IN to be valid`,
+      );
+    }
+  });
 });
 
 describe('MapperNode graph connections', () => {

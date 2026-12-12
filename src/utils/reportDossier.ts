@@ -535,7 +535,7 @@ function summarizeNodeForDossier(
     case 'docMeta':
       return {
         ...base,
-        vector: 'Document Forensics (PDF Metadata)',
+        vector: 'Document Forensics (PDF Metadata & OCR)',
         inputs: {
           url: node.data.lastResult?.url || node.data.urlInput || null,
         },
@@ -544,19 +544,17 @@ function summarizeNodeForDossier(
               fileName: node.data.lastResult.fileName,
               fileSizeBytes: node.data.lastResult.fileSizeBytes,
               pageCount: node.data.lastResult.pageCount,
-              author: node.data.lastResult.author,
-              creator: node.data.lastResult.creator,
-              producer: node.data.lastResult.producer,
+              author: node.data.lastResult.author ?? 'Not present',
+              creator: node.data.lastResult.creator ?? 'Not present',
+              producer: node.data.lastResult.producer ?? 'Not present',
               creationDate: node.data.lastResult.creationDate,
               modDate: node.data.lastResult.modDate,
               title: node.data.lastResult.title,
               isScanned: node.data.lastResult.isScanned,
-              ...(node.data.lastResult.ocrText
-                ? { ocrTextPreview: node.data.lastResult.ocrText.slice(0, 600) }
-                : {}),
-              ...(node.data.lastResult.xmpMetadata
-                ? { xmpMetadata: node.data.lastResult.xmpMetadata }
-                : {}),
+              ocrText: node.data.lastResult.ocrText
+                ? node.data.lastResult.ocrText.slice(0, 800)
+                : '',
+              xmpTags: node.data.lastResult.xmpMetadata ?? {},
             }
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,
@@ -748,8 +746,14 @@ function summarizeNodeForDossier(
           query: node.data.lastCheckedQuery || node.data.queryInput || null,
         },
         results: {
-          listingCount: node.data.results.length,
-          listings: node.data.results.slice(0, 10),
+          totalFound: node.data.results.length,
+          topResults: node.data.results.slice(0, 5).map((item) => ({
+            title: item.title,
+            seller: item.seller ?? 'Unspecified',
+            location: item.location ?? 'Unspecified',
+            price: item.price ?? null,
+            url: item.url,
+          })),
         },
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
@@ -761,8 +765,14 @@ function summarizeNodeForDossier(
           query: node.data.lastCheckedQuery || node.data.queryInput || null,
         },
         results: {
-          listingCount: node.data.results.length,
-          listings: node.data.results.slice(0, 10),
+          totalFound: node.data.results.length,
+          topResults: node.data.results.slice(0, 5).map((item) => ({
+            title: item.jobTitle,
+            company: item.company ?? 'Unspecified',
+            location: item.location ?? 'Unspecified',
+            deadline: item.deadline ?? null,
+            url: item.url,
+          })),
         },
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
@@ -774,12 +784,12 @@ function summarizeNodeForDossier(
           query: node.data.lastCheckedQuery || node.data.queryInput || null,
         },
         results: {
-          matchCount: node.data.results.length,
-          messages: node.data.results.slice(0, 20).map((m) => ({
+          totalFound: node.data.results.length,
+          topMessages: node.data.results.slice(0, 5).map((m) => ({
             channelName: m.channelName,
             date: m.date,
             senderId: m.senderId,
-            snippet: m.messageText.slice(0, 500),
+            snippet: m.messageText.slice(0, 400),
           })),
         },
         aiAnalysis: node.data.aiAnalysis ?? null,
@@ -957,24 +967,135 @@ export function renderDossierMarkdown(dossier: CompiledDossierJson): string {
     );
     if (resultEntries.length > 0) {
       lines.push('**Findings:**');
-      for (const [k, v] of resultEntries) {
-        if (Array.isArray(v) && v.length > 0 && typeof v[0] === 'object') {
-          lines.push(`- **${k}:** ${v.length} record(s)`);
-          for (const item of v.slice(0, 8)) {
-            lines.push(`  - \`${JSON.stringify(item)}\``);
+      if (src.kind === 'docMeta') {
+        const res = src.results as Record<string, unknown>;
+        if (res.fileName) lines.push(`- **Document:** \`${String(res.fileName)}\``);
+        lines.push(`- **Author:** ${formatPrimitiveValue(res.author)}`);
+        lines.push(`- **Creator:** ${formatPrimitiveValue(res.creator)}`);
+        if (res.producer) {
+          lines.push(`- **Producer:** ${formatPrimitiveValue(res.producer)}`);
+        }
+        if (res.creationDate) {
+          lines.push(`- **Created:** ${formatPrimitiveValue(res.creationDate)}`);
+        }
+        if (res.modDate) {
+          lines.push(`- **Modified:** ${formatPrimitiveValue(res.modDate)}`);
+        }
+        lines.push(
+          `- **Scanned Document (OCR):** ${res.isScanned ? 'Yes' : 'No'}`,
+        );
+        const xmpObj =
+          res.xmpTags && typeof res.xmpTags === 'object' && !Array.isArray(res.xmpTags)
+            ? (res.xmpTags as Record<string, unknown>)
+            : {};
+        const xmpPairs = Object.entries(xmpObj).filter(
+          ([, xv]) => xv !== null && xv !== undefined && String(xv).trim() !== '',
+        );
+        if (xmpPairs.length > 0) {
+          lines.push('- **XMP Metadata Tags:**');
+          for (const [xk, xv] of xmpPairs) {
+            lines.push(`  - \`${xk}\`: ${formatPrimitiveValue(xv)}`);
           }
-        } else if (typeof v === 'object' && !Array.isArray(v)) {
-          const subEntries = Object.entries(v as Record<string, unknown>).filter(
-            ([, sv]) => sv !== null && sv !== undefined && sv !== '',
+        }
+        const ocrSnippet =
+          typeof res.ocrText === 'string' ? res.ocrText.trim() : '';
+        if (ocrSnippet) {
+          lines.push(
+            '- **Extracted OCR Text (Truncated):**',
+            '',
+            '```text',
+            ocrSnippet,
+            '```',
           );
-          if (subEntries.length > 0) {
-            lines.push(`- **${k}:**`);
-            for (const [sk, sv] of subEntries) {
-              lines.push(`  - ${sk}: ${formatPrimitiveValue(sv)}`);
+        }
+      } else if (src.kind === 'bikroy') {
+        const res = src.results as {
+          totalFound?: number;
+          topResults?: Array<{
+            title: string;
+            seller: string;
+            location: string;
+            price?: string | null;
+            url?: string;
+          }>;
+        };
+        const items = Array.isArray(res.topResults) ? res.topResults : [];
+        lines.push(`- **Total Listings Found:** ${res.totalFound ?? items.length}`);
+        if (items.length > 0) {
+          lines.push(`- **Top ${items.length} Bikroy Listings:**`);
+          items.forEach((item, idx) => {
+            const pricePart = item.price ? ` | Price: ${item.price}` : '';
+            lines.push(
+              `  ${idx + 1}. **${item.title}** — Seller: ${item.seller} | Location: ${item.location}${pricePart}`,
+            );
+          });
+        }
+      } else if (src.kind === 'bdjobs') {
+        const res = src.results as {
+          totalFound?: number;
+          topResults?: Array<{
+            title: string;
+            company: string;
+            location: string;
+            deadline?: string | null;
+            url?: string;
+          }>;
+        };
+        const items = Array.isArray(res.topResults) ? res.topResults : [];
+        lines.push(`- **Total Postings Found:** ${res.totalFound ?? items.length}`);
+        if (items.length > 0) {
+          lines.push(`- **Top ${items.length} BDJobs Postings:**`);
+          items.forEach((item, idx) => {
+            const deadlinePart = item.deadline
+              ? ` | Deadline: ${item.deadline}`
+              : '';
+            lines.push(
+              `  ${idx + 1}. **${item.title}** — Company: ${item.company} | Location: ${item.location}${deadlinePart}`,
+            );
+          });
+        }
+      } else if (src.kind === 'telegramGlobal') {
+        const res = src.results as {
+          totalFound?: number;
+          topMessages?: Array<{
+            channelName: string;
+            date?: string;
+            senderId?: string | null;
+            snippet: string;
+          }>;
+        };
+        const msgs = Array.isArray(res.topMessages) ? res.topMessages : [];
+        lines.push(`- **Total Channel Matches:** ${res.totalFound ?? msgs.length}`);
+        if (msgs.length > 0) {
+          lines.push(`- **Top ${msgs.length} Telegram Message Snippets:**`);
+          msgs.forEach((msg, idx) => {
+            const cleanSnippet = msg.snippet.replace(/\r?\n+/g, ' ').trim();
+            const datePart = msg.date ? ` (${msg.date.slice(0, 16)})` : '';
+            lines.push(
+              `  ${idx + 1}. **[${msg.channelName}]**${datePart}: \`${cleanSnippet}\``,
+            );
+          });
+        }
+      } else {
+        for (const [k, v] of resultEntries) {
+          if (Array.isArray(v) && v.length > 0 && typeof v[0] === 'object') {
+            lines.push(`- **${k}:** ${v.length} record(s)`);
+            for (const item of v.slice(0, 8)) {
+              lines.push(`  - \`${JSON.stringify(item)}\``);
             }
+          } else if (typeof v === 'object' && !Array.isArray(v)) {
+            const subEntries = Object.entries(v as Record<string, unknown>).filter(
+              ([, sv]) => sv !== null && sv !== undefined && sv !== '',
+            );
+            if (subEntries.length > 0) {
+              lines.push(`- **${k}:**`);
+              for (const [sk, sv] of subEntries) {
+                lines.push(`  - ${sk}: ${formatPrimitiveValue(sv)}`);
+              }
+            }
+          } else {
+            lines.push(`- **${k}:** ${formatPrimitiveValue(v)}`);
           }
-        } else {
-          lines.push(`- **${k}:** ${formatPrimitiveValue(v)}`);
         }
       }
       lines.push('');

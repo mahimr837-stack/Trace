@@ -3395,6 +3395,32 @@ export function isValidOsintConnection(
     return fromCaseMetaOut && toReportIn;
   }
 
+  // Localized & Document OSINT nodes (DocMeta, Bikroy, BDJobs, TelegramGlobal) -> ReportNode (REPORT_IN) & MapperNode (MAPPER_IN)
+  if (
+    (sourceIsDocMeta ||
+      sourceIsBikroy ||
+      sourceIsBdjobs ||
+      sourceIsTelegramGlobal) &&
+    (targetNode.type === 'reportNode' || targetNode.type === 'mapperNode')
+  ) {
+    const expectedOut = sourceIsDocMeta
+      ? HANDLE_IDS.DOC_META_OUT
+      : sourceIsBikroy
+        ? HANDLE_IDS.BIKROY_OUT
+        : sourceIsBdjobs
+          ? HANDLE_IDS.BDJOBS_OUT
+          : HANDLE_IDS.TELEGRAM_GLOBAL_OUT;
+    const fromValidOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const expectedTarget =
+      targetNode.type === 'reportNode'
+        ? HANDLE_IDS.REPORT_IN
+        : HANDLE_IDS.MAPPER_IN;
+    const toValidTarget =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromValidOut && toValidTarget;
+  }
+
   // All OSINT intel & evidence nodes -> ReportNode (REPORT_IN)
   if (sourceNode.type !== 'reportNode' && targetNode.type === 'reportNode') {
     const toReportIn =

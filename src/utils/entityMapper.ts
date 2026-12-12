@@ -83,6 +83,12 @@ function classifyGenericIndicator(value: string): EntityCategory {
   if (!trimmed) return 'Target';
   if (IPV4_RE.test(trimmed)) return 'IP';
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return 'Email';
+  if (
+    /^(?:\+?\d[\d\s()-]{6,14}\d)$/.test(trimmed) &&
+    (trimmed.startsWith('+') || trimmed.startsWith('0'))
+  ) {
+    return 'Phone';
+  }
   if (/^https?:\/\//i.test(trimmed)) return 'URL';
   if (looksLikeHash(trimmed)) return 'Hash';
   if (/^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/i.test(trimmed)) return 'Domain';
@@ -576,12 +582,38 @@ function extractNodeEntities(node: Node): ExtractedNodeEntities | null {
       ).trim();
       const primary: ExtractedEntityRef = {
         category: 'Asset',
+        labelPrefix: 'DocMeta',
         value: docLabel || title,
       };
       if (data.lastResult?.author) {
         relations.push({
           edgeLabel: 'authored by',
           target: { category: 'Username', value: data.lastResult.author },
+        });
+      }
+      const creatorTool =
+        data.lastResult?.creator ||
+        data.lastResult?.xmpMetadata?.CreatorTool ||
+        null;
+      if (creatorTool) {
+        relations.push({
+          edgeLabel: 'created with',
+          target: { category: 'Asset', value: creatorTool },
+        });
+      }
+      const rawOcr = data.lastResult?.ocrText?.trim() ?? '';
+      if (rawOcr) {
+        const firstLine =
+          rawOcr
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .find((l) => l.length > 0) ?? rawOcr;
+        relations.push({
+          edgeLabel: 'OCR Text',
+          target: {
+            category: 'Target',
+            value: sanitizeMermaidLabel(firstLine, 36),
+          },
         });
       }
       return { primary, relations };
@@ -740,6 +772,107 @@ function extractNodeEntities(node: Node): ExtractedNodeEntities | null {
       };
     }
 
+    case 'bikroy': {
+      const query = (data.lastCheckedQuery || data.queryInput || '').trim();
+      const primary: ExtractedEntityRef = {
+        category: classifyGenericIndicator(query),
+        labelPrefix: 'Bikroy',
+        value: query || title,
+      };
+      const seenLocations = new Set<string>();
+      for (const item of (data.results ?? []).slice(0, 5)) {
+        if (item.title) {
+          relations.push({
+            edgeLabel: 'Listed on Bikroy',
+            target: {
+              category: 'Asset',
+              labelPrefix: 'Listing',
+              value: item.title,
+            },
+          });
+        }
+        if (item.seller) {
+          relations.push({
+            edgeLabel: 'Seller',
+            target: { category: 'Username', value: item.seller },
+          });
+        }
+        if (
+          item.location &&
+          !seenLocations.has(item.location.toLowerCase()) &&
+          seenLocations.size < 3
+        ) {
+          seenLocations.add(item.location.toLowerCase());
+          relations.push({
+            edgeLabel: 'Located in',
+            target: { category: 'Location', value: item.location },
+          });
+        }
+      }
+      return { primary, relations };
+    }
+
+    case 'bdjobs': {
+      const query = (data.lastCheckedQuery || data.queryInput || '').trim();
+      const primary: ExtractedEntityRef = {
+        category: classifyGenericIndicator(query),
+        labelPrefix: 'BDJobs',
+        value: query || title,
+      };
+      const seenCompanies = new Set<string>();
+      for (const item of (data.results ?? []).slice(0, 5)) {
+        if (item.company && !seenCompanies.has(item.company.toLowerCase())) {
+          seenCompanies.add(item.company.toLowerCase());
+          relations.push({
+            edgeLabel: 'Employer',
+            target: { category: 'Org', value: item.company },
+          });
+        }
+        if (item.jobTitle) {
+          relations.push({
+            edgeLabel: 'Job Posting',
+            target: {
+              category: 'Asset',
+              labelPrefix: 'Role',
+              value: item.jobTitle,
+            },
+          });
+        }
+        if (item.location) {
+          relations.push({
+            edgeLabel: 'Located in',
+            target: { category: 'Location', value: item.location },
+          });
+        }
+      }
+      return { primary, relations };
+    }
+
+    case 'telegramGlobal': {
+      const query = (data.lastCheckedQuery || data.queryInput || '').trim();
+      const primary: ExtractedEntityRef = {
+        category: classifyGenericIndicator(query),
+        labelPrefix: 'TelegramGlobal',
+        value: query || title,
+      };
+      const seenChannels = new Set<string>();
+      for (const msg of (data.results ?? []).slice(0, 5)) {
+        const ch = (msg.channelName || '').trim();
+        if (ch && !seenChannels.has(ch.toLowerCase())) {
+          seenChannels.add(ch.toLowerCase());
+          relations.push({
+            edgeLabel: 'Leaked in',
+            target: {
+              category: 'Asset',
+              labelPrefix: 'Channel',
+              value: ch,
+            },
+          });
+        }
+      }
+      return { primary, relations };
+    }
+
     default:
       return {
         primary: { category: 'Asset', value: title },
@@ -782,10 +915,11 @@ export function generateMermaidGraph(
 
     entityCounter += 1;
     const mermaidId = `${ref.category}_${entityCounter}`;
+    const prefix = ref.labelPrefix ?? ref.category;
     const displayText =
-      ref.category === 'Target' && cleanVal === 'Text Input'
+      ref.category === 'Target' && cleanVal === 'Text Input' && !ref.labelPrefix
         ? 'Text Input'
-        : `${ref.category}: ${cleanVal}`;
+        : `${prefix}: ${cleanVal}`;
     entityKeyToMermaidId.set(key, mermaidId);
     mermaidIdToDecl.set(mermaidId, `${mermaidId}["${displayText}"]`);
     return mermaidId;

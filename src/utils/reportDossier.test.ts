@@ -432,4 +432,201 @@ describe('ReportNode graph validation (REPORT_IN)', () => {
     assert.equal(mdWithoutMeta.includes('## CASE METADATA'), false);
     assert.ok(mdWithoutMeta.startsWith('# Nightwatch Brief\n'));
   });
+
+  it('compiles and renders clean Markdown for DocMetaNode, BikroyNode, BdjobsNode, and TelegramGlobalNode (top 5 items)', () => {
+    const reportNode = createOsintNode({
+      nodeType: 'reportNode',
+      index: 1,
+      existingNodes: [],
+    });
+
+    const docMetaNode: OsintNode = {
+      id: 'docmeta-2',
+      type: 'docMetaNode',
+      position: { x: 0, y: 0 },
+      data: {
+        kind: 'docMeta',
+        title: 'Scanned NID PDF',
+        urlInput: 'https://example.org/nid-scan.pdf',
+        lastResult: {
+          url: 'https://example.org/nid-scan.pdf',
+          fileName: 'nid-scan.pdf',
+          fileSizeBytes: 84200,
+          pageCount: 1,
+          author: 'operator_dhaka',
+          creator: 'Canon ScanGear 4.2',
+          producer: 'Adobe Acrobat Scan 24.0',
+          creationDate: '2026-02-10T09:00:00.000Z',
+          modDate: null,
+          title: null,
+          subject: null,
+          isScanned: true,
+          ocrText: 'NATIONAL ID CARD\nName: Tanvir Ahmed\nID NO: 1993269123456',
+          xmpMetadata: {
+            CreatorTool: 'Canon ScanGear 4.2',
+            DocumentID: 'xmp.did:998877',
+          },
+        },
+      },
+    };
+
+    const bikroyNode: OsintNode = {
+      id: 'bikroy-3',
+      type: 'bikroyNode',
+      position: { x: 0, y: 200 },
+      data: {
+        kind: 'bikroy',
+        title: 'Bikroy Classifieds',
+        queryInput: '01712345678',
+        lastCheckedQuery: '01712345678',
+        hasSearched: true,
+        results: Array.from({ length: 7 }, (_, i) => ({
+          title: `Used iPhone Listing #${i + 1}`,
+          url: `https://bikroy.com/en/ad/iphone-${i + 1}`,
+          price: 'Tk 45,000',
+          location: 'Dhanmondi, Dhaka',
+          seller: 'GadgetZone BD',
+        })),
+      },
+    };
+
+    const bdjobsNode: OsintNode = {
+      id: 'bdjobs-4',
+      type: 'bdjobsNode',
+      position: { x: 0, y: 400 },
+      data: {
+        kind: 'bdjobs',
+        title: 'BDJobs Employment',
+        queryInput: 'Fintech BD Ltd',
+        lastCheckedQuery: 'Fintech BD Ltd',
+        hasSearched: true,
+        results: Array.from({ length: 6 }, (_, i) => ({
+          jobTitle: `Security Engineer #${i + 1}`,
+          company: 'Fintech BD Ltd',
+          location: 'Gulshan, Dhaka',
+          deadline: '30 Dec 2026',
+          url: `https://jobs.bdjobs.com/jobdetails.asp?id=${100 + i}`,
+        })),
+      },
+    };
+
+    const telegramNode: OsintNode = {
+      id: 'tg-5',
+      type: 'telegramGlobalNode',
+      position: { x: 0, y: 600 },
+      data: {
+        kind: 'telegramGlobal',
+        title: 'Telegram Leak Sweep',
+        queryInput: '01712345678',
+        lastCheckedQuery: '01712345678',
+        hasSearched: true,
+        results: Array.from({ length: 8 }, (_, i) => ({
+          channelName: `BD Leak Channel #${i + 1}`,
+          messageText: `Row ${i + 1}: 01712345678 | NID 1993269123456`,
+          date: '2026-05-01T12:00:00.000Z',
+          senderId: '88776655',
+        })),
+      },
+    };
+
+    const allNodes: OsintNode[] = [
+      reportNode,
+      docMetaNode,
+      bikroyNode,
+      bdjobsNode,
+      telegramNode,
+    ];
+
+    // Verify explicit source handles connect cleanly to REPORT_IN
+    for (const [src, handle] of [
+      [docMetaNode, HANDLE_IDS.DOC_META_OUT],
+      [bikroyNode, HANDLE_IDS.BIKROY_OUT],
+      [bdjobsNode, HANDLE_IDS.BDJOBS_OUT],
+      [telegramNode, HANDLE_IDS.TELEGRAM_GLOBAL_OUT],
+    ] as const) {
+      assert.equal(
+        isValidOsintConnection(
+          {
+            source: src.id,
+            sourceHandle: handle,
+            target: reportNode.id,
+            targetHandle: HANDLE_IDS.REPORT_IN,
+          },
+          allNodes,
+        ),
+        true,
+        `Expected ${src.type} (${handle}) -> REPORT_IN to be valid`,
+      );
+    }
+
+    const edges: Edge[] = [
+      {
+        id: 'e1',
+        source: docMetaNode.id,
+        target: reportNode.id,
+        sourceHandle: HANDLE_IDS.DOC_META_OUT,
+        targetHandle: HANDLE_IDS.REPORT_IN,
+      },
+      {
+        id: 'e2',
+        source: bikroyNode.id,
+        target: reportNode.id,
+        sourceHandle: HANDLE_IDS.BIKROY_OUT,
+        targetHandle: HANDLE_IDS.REPORT_IN,
+      },
+      {
+        id: 'e3',
+        source: bdjobsNode.id,
+        target: reportNode.id,
+        sourceHandle: HANDLE_IDS.BDJOBS_OUT,
+        targetHandle: HANDLE_IDS.REPORT_IN,
+      },
+      {
+        id: 'e4',
+        source: telegramNode.id,
+        target: reportNode.id,
+        sourceHandle: HANDLE_IDS.TELEGRAM_GLOBAL_OUT,
+        targetHandle: HANDLE_IDS.REPORT_IN,
+      },
+    ];
+
+    const dossier = compileReportDossier({
+      reportNodeId: reportNode.id,
+      reportTitle: 'South Asia Localized Brief',
+      nodes: allNodes,
+      edges,
+      generatedAt: '2026-12-12T10:00:00.000Z',
+    });
+
+    assert.equal(dossier.nodeCount, 4);
+
+    // Verify top-5 cap in compiled results
+    const bikroySrc = dossier.sources.find((s) => s.kind === 'bikroy');
+    assert.equal((bikroySrc?.results.topResults as unknown[]).length, 5);
+    const bdjobsSrc = dossier.sources.find((s) => s.kind === 'bdjobs');
+    assert.equal((bdjobsSrc?.results.topResults as unknown[]).length, 5);
+    const tgSrc = dossier.sources.find((s) => s.kind === 'telegramGlobal');
+    assert.equal((tgSrc?.results.topMessages as unknown[]).length, 5);
+
+    const md = renderDossierMarkdown(dossier);
+    // DocMeta assertions
+    assert.ok(md.includes('### Scanned NID PDF'));
+    assert.ok(md.includes('- **Author:** operator_dhaka'));
+    assert.ok(md.includes('- **Creator:** Canon ScanGear 4.2'));
+    assert.ok(md.includes('`DocumentID`: xmp.did:998877'));
+    assert.ok(md.includes('ID NO: 1993269123456'));
+
+    // Bikroy & BDJobs assertions (top 5 included, #6 omitted)
+    assert.ok(md.includes('Used iPhone Listing #5'));
+    assert.equal(md.includes('Used iPhone Listing #6'), false);
+    assert.ok(md.includes('Seller: GadgetZone BD | Location: Dhanmondi, Dhaka'));
+
+    assert.ok(md.includes('Security Engineer #5'));
+    assert.equal(md.includes('Security Engineer #6'), false);
+    assert.ok(md.includes('Company: Fintech BD Ltd | Location: Gulshan, Dhaka'));
+
+    // TelegramGlobal assertions (top 5 included, #6 omitted)
+    assert.ok(md.includes('[BD Leak Channel #5]'));
+    assert.equal(md.includes('[BD Leak Channel #6]'), false);
+  });
 });
