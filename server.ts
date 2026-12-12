@@ -209,6 +209,13 @@ import {
   TelegramGlobalSearchError,
 } from './src/utils/telegramGlobalIntel';
 import { runTelegramGlobalSearch } from './src/utils/telegramGlobalClient';
+import {
+  executeOverpassSearch,
+  MAX_OVERPASS_RESULTS,
+  OverpassGeoError,
+  parseBoundingBoxInput,
+  parseOverpassFeaturesInput,
+} from './src/utils/overpassGeo';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -3237,6 +3244,59 @@ export async function startServer() {
         code,
         ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
       });
+    }
+  });
+
+  // Server-side Probabilistic Geolocation — Overpass QL spatial intersection endpoint
+  app.post('/api/geo/overpass', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      features?: unknown;
+      bbox?: unknown;
+      country_hint?: unknown;
+    };
+
+    const parsedFeatures = parseOverpassFeaturesInput(body.features ?? body);
+    if (parsedFeatures.features.length === 0) {
+      res.status(400).json({
+        error:
+          'Provide at least one physical feature (e.g., { "features": ["arched bridge", "river"] }).',
+        code: 'EMPTY_FEATURES',
+      });
+      return;
+    }
+
+    const bboxCheck = parseBoundingBoxInput(body.bbox);
+    if (!bboxCheck.valid) {
+      res.status(400).json({
+        error: bboxCheck.error,
+        code: 'INVALID_BBOX',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/geo/overpass received (features=${JSON.stringify(parsedFeatures.features.slice(0, 6))}, bbox=${JSON.stringify(bboxCheck.bbox)})`,
+    );
+
+    try {
+      const candidates = await executeOverpassSearch({
+        features: parsedFeatures.features,
+        bbox: bboxCheck.bbox,
+        maxResults: MAX_OVERPASS_RESULTS,
+        timeoutMs: 20_000,
+      });
+      console.log(
+        `[api] POST /api/geo/overpass succeeded (count=${candidates.length})`,
+      );
+      res.json(candidates);
+    } catch (error) {
+      const status = error instanceof OverpassGeoError ? error.status : 500;
+      const code =
+        error instanceof OverpassGeoError ? error.code : 'OVERPASS_QUERY_FAILED';
+      const message =
+        error instanceof Error ? error.message : 'Overpass spatial search failed.';
+      console.error(`[api] POST /api/geo/overpass failed: ${message}`);
+      res.status(status).json({ error: message, code });
     }
   });
 

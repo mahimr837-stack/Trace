@@ -132,6 +132,7 @@ import { CaseMetaNode } from './components/nodes/CaseMetaNode';
 import { BikroyNode } from './components/nodes/BikroyNode';
 import { BdjobsNode } from './components/nodes/BdjobsNode';
 import { TelegramGlobalNode } from './components/nodes/TelegramGlobalNode';
+import { OverpassNode } from './components/nodes/OverpassNode';
 import { Dashboard } from './components/Dashboard';
 import { GlobalSettingsModal } from './components/GlobalSettingsModal';
 import { RedBezierEdge } from './components/edges/RedBezierEdge';
@@ -207,6 +208,7 @@ const nodeTypes: NodeTypes = {
   bikroyNode: BikroyNode,
   bdjobsNode: BdjobsNode,
   telegramGlobalNode: TelegramGlobalNode,
+  overpassNode: OverpassNode,
 };
 
 const edgeTypes: EdgeTypes = {
@@ -1297,6 +1299,24 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
 
             <button
               type="button"
+              draggable
+              onDragStart={(e) =>
+                handleToolbarNodeDragStart(e, 'overpassNode')
+              }
+              onDragEnd={handleToolbarNodeDragEnd}
+              onClick={() => deployNode('overpassNode')}
+              aria-label="Add Overpass Geolocation Node"
+              data-testid="add-overpass-node-btn"
+              data-node-type="overpassNode"
+              title="Click to add or drag onto canvas"
+              className="inline-flex cursor-grab select-none items-center gap-1 rounded-lg px-1 py-1.5 text-[11px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100 hover:text-neutral-900 active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 whitespace-nowrap shrink-0"
+            >
+              <Compass className="h-3 w-3 text-[#ff4d4d] pointer-events-none" />
+              <span className="pointer-events-none">Overpass</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => fitView({ padding: 0.22, duration: 280 })}
               aria-label="Fit canvas to nodes"
               title="Fit canvas to nodes"
@@ -1499,7 +1519,8 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
               node.type === 'caseMetaNode' ||
               node.type === 'bikroyNode' ||
               node.type === 'bdjobsNode' ||
-              node.type === 'telegramGlobalNode'
+              node.type === 'telegramGlobalNode' ||
+              node.type === 'overpassNode'
             ) {
               return '#525252';
             }

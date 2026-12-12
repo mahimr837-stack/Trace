@@ -56,7 +56,13 @@ import type {
   BikroyNodeData,
   BdjobsNodeData,
   TelegramGlobalNodeData,
+  OverpassNodeData,
 } from '../types/osint';
+import {
+  DEFAULT_DHAKA_BBOX,
+  formatBoundingBoxText,
+  type OverpassCandidatePin,
+} from './overpassGeo';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
 import { extractCandidateArchiveUrl } from './archiveOsint';
@@ -117,6 +123,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'bikroyNode',
   'bdjobsNode',
   'telegramGlobalNode',
+  'overpassNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -415,6 +422,9 @@ export function createOsintNode(params: {
           kind: 'geoIntel',
           title: `GeoIntel Clues ${index}`,
           clues: [],
+          features: [],
+          countryHint: null,
+          rawGeoJson: null,
           sourceTitle: null,
         } satisfies GeoIntelNodeData,
       };
@@ -1108,6 +1118,26 @@ export function createOsintNode(params: {
         } satisfies TelegramGlobalNodeData,
       };
     }
+    case 'overpassNode': {
+      const count = existingNodes.filter(
+        (n) => n.type === 'overpassNode',
+      ).length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `overpass-${index}`,
+        type: 'overpassNode',
+        position: explicitPosition ?? { x: 820, y: 520 + offset },
+        data: {
+          kind: 'overpass',
+          title: `Overpass Search ${index}`,
+          featuresInput: '',
+          bboxInput: formatBoundingBoxText(DEFAULT_DHAKA_BBOX),
+          countryHint: null,
+          hasSearched: false,
+          results: [],
+        } satisfies OverpassNodeData,
+      };
+    }
   }
 }
 
@@ -1135,6 +1165,7 @@ export const HANDLE_IDS = {
   FORENSICS_IN: 'forensics-in',
   GEOSPY_IN: 'geospy-in',
   GEOINTEL_IN: 'geointel-in',
+  GEOINTEL_OUT: 'geointel-out',
   PIVOT_IN: 'pivot-in',
   SUSPECT_IN: 'suspect-in',
   SUSPECT_OUT: 'suspect-out',
@@ -1201,6 +1232,8 @@ export const HANDLE_IDS = {
   BDJOBS_OUT: 'bdjobs-out',
   TELEGRAM_GLOBAL_IN: 'telegram-global-in',
   TELEGRAM_GLOBAL_OUT: 'telegram-global-out',
+  OVERPASS_IN: 'overpass-in',
+  OVERPASS_OUT: 'overpass-out',
 } as const;
 
 /**
@@ -1482,6 +1515,9 @@ export function isValidOsintConnection(
   const targetIsBdjobs = targetNode.type === 'bdjobsNode';
   const sourceIsTelegramGlobal = sourceNode.type === 'telegramGlobalNode';
   const targetIsTelegramGlobal = targetNode.type === 'telegramGlobalNode';
+  const sourceIsGeoIntel = sourceNode.type === 'geoIntelNode';
+  const sourceIsOverpass = sourceNode.type === 'overpassNode';
+  const targetIsOverpass = targetNode.type === 'overpassNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -3384,6 +3420,67 @@ export function isValidOsintConnection(
     return fromTelegramGlobalOut && toTargetPort;
   }
 
+  // GeoIntelNode (GEOINTEL_OUT) / TextNode / ChatNode -> OverpassNode (OVERPASS_IN)
+  if (
+    (sourceIsGeoIntel || sourceIsText || sourceIsChat) &&
+    targetIsOverpass
+  ) {
+    const expectedOut = sourceIsGeoIntel
+      ? HANDLE_IDS.GEOINTEL_OUT
+      : sourceIsText
+        ? HANDLE_IDS.TEXT_OUT
+        : HANDLE_IDS.CHAT_RESULT_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toOverpassIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.OVERPASS_IN;
+    return fromSourceOut && toOverpassIn;
+  }
+
+  // GeoIntelNode (GEOINTEL_OUT) -> ChatNode / ResultNode
+  if (sourceIsGeoIntel && (targetIsChat || targetIsResult)) {
+    const fromGeoIntelOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.GEOINTEL_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromGeoIntelOut && toChatPort;
+    }
+    const toResultIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.RESULT_IN;
+    return fromGeoIntelOut && toResultIn;
+  }
+
+  // OverpassNode (OVERPASS_OUT) -> MapNode (MAP_IN) / GeoNode (GEO_IN) / ChatNode / ResultNode
+  if (
+    sourceIsOverpass &&
+    (targetIsMap || targetIsGeo || targetIsChat || targetIsResult)
+  ) {
+    const fromOverpassOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.OVERPASS_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromOverpassOut && toChatPort;
+    }
+    const expectedTarget = targetIsMap
+      ? HANDLE_IDS.MAP_IN
+      : targetIsGeo
+        ? HANDLE_IDS.GEO_IN
+        : HANDLE_IDS.RESULT_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromOverpassOut && toTargetPort;
+  }
+
   // CaseMetaNode (CASE_META_OUT) -> ReportNode (REPORT_IN)
   if (sourceNode.type === 'caseMetaNode' && targetNode.type === 'reportNode') {
     const fromCaseMetaOut =
@@ -3833,8 +3930,9 @@ export function getConnectedSourceImageForNode(
 export interface ResolvedMapSource {
   sourceNodeId: string;
   sourceTitle: string;
-  sourceType: 'exif' | 'chat';
+  sourceType: 'exif' | 'chat' | 'overpass';
   coordinates: GeoCoordinates | null;
+  pins?: OverpassCandidatePin[];
   statusMessage: string | null;
 }
 
@@ -3937,6 +4035,31 @@ export function resolveMapSourceForNode(
           messages.length === 0
             ? 'Run ChatNode analysis to detect coordinates.'
             : 'No decimal or DMS-decimal coordinates detected in ChatNode messages.',
+      };
+    }
+
+    if (sourceNode.data.kind === 'overpass') {
+      const sourceTitle = sourceNode.data.title || 'Overpass Search';
+      const pins = sourceNode.data.results ?? [];
+      if (pins.length === 0) {
+        return {
+          sourceNodeId: sourceNode.id,
+          sourceTitle,
+          sourceType: 'overpass',
+          coordinates: null,
+          pins: [],
+          statusMessage: sourceNode.data.hasSearched
+            ? 'No Overpass candidate locations matched inside bounding box.'
+            : 'Run OverpassNode search to plot candidate pins.',
+        };
+      }
+      return {
+        sourceNodeId: sourceNode.id,
+        sourceTitle,
+        sourceType: 'overpass',
+        coordinates: { lat: pins[0].lat, lng: pins[0].lon },
+        pins,
+        statusMessage: null,
       };
     }
   }

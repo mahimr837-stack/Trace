@@ -70,6 +70,7 @@ const DEFAULT_DIMENSIONS_BY_TYPE: Record<string, NodeDimensions> = {
   bikroyNode: { width: 350, height: 480 },
   bdjobsNode: { width: 350, height: 480 },
   telegramGlobalNode: { width: 360, height: 500 },
+  overpassNode: { width: 390, height: 560 },
 };
 
 const FALLBACK_NODE_DIMENSIONS: NodeDimensions = {

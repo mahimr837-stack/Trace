@@ -62,6 +62,7 @@ import type {
 import type { BikroyListing } from '../utils/bikroyIntel';
 import type { BdjobsListing } from '../utils/bdjobsIntel';
 import type { TelegramGlobalResultItem } from '../utils/telegramGlobalIntel';
+import type { OverpassCandidatePin } from '../utils/overpassGeo';
 
 export type IntelObservation = 'RETRIEVED' | 'FAILED';
 export type IntelConfidence = 'HIGH' | 'MEDIUM' | 'LOW';
@@ -232,7 +233,11 @@ export interface GeoIntelNodeData {
   kind: 'geoIntel';
   title: string;
   clues: GeoIntelClue[];
+  features?: string[];
+  countryHint?: string | null;
+  rawGeoJson?: string | null;
   sourceTitle?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface PivotNodeData {
@@ -639,6 +644,17 @@ export interface TelegramGlobalNodeData {
   metadata?: IntelMetadata;
 }
 
+export interface OverpassNodeData {
+  kind: 'overpass';
+  title: string;
+  featuresInput: string;
+  bboxInput: string;
+  countryHint?: string | null;
+  hasSearched?: boolean;
+  results: OverpassCandidatePin[];
+  metadata?: IntelMetadata;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -691,7 +707,8 @@ export type OsintNodeData =
   | CaseMetaNodeData
   | BikroyNodeData
   | BdjobsNodeData
-  | TelegramGlobalNodeData;
+  | TelegramGlobalNodeData
+  | OverpassNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -746,7 +763,8 @@ export type DeployableOsintNodeType =
   | 'caseMetaNode'
   | 'bikroyNode'
   | 'bdjobsNode'
-  | 'telegramGlobalNode';
+  | 'telegramGlobalNode'
+  | 'overpassNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

@@ -873,6 +873,42 @@ function extractNodeEntities(node: Node): ExtractedNodeEntities | null {
       return { primary, relations };
     }
 
+    case 'geoIntel': {
+      const hint = (data.countryHint || '').trim();
+      const primary: ExtractedEntityRef = {
+        category: hint ? 'Location' : 'Asset',
+        labelPrefix: 'GeoIntel',
+        value: hint || data.sourceTitle || title,
+      };
+      for (const feat of (data.features ?? []).slice(0, 5)) {
+        relations.push({
+          edgeLabel: 'OSM feature',
+          target: { category: 'Indicator', value: feat },
+        });
+      }
+      return { primary, relations };
+    }
+
+    case 'overpass': {
+      const bboxLabel = (data.bboxInput || '').trim() || title;
+      const primary: ExtractedEntityRef = {
+        category: 'Location',
+        labelPrefix: 'Overpass',
+        value: bboxLabel,
+      };
+      for (const pin of (data.results ?? []).slice(0, 5)) {
+        const pinLabel =
+          pin.tags['name:en'] ||
+          pin.tags.name ||
+          `${pin.lat.toFixed(4)}, ${pin.lon.toFixed(4)}`;
+        relations.push({
+          edgeLabel: 'Candidate pin',
+          target: { category: 'Location', value: pinLabel },
+        });
+      }
+      return { primary, relations };
+    }
+
     default:
       return {
         primary: { category: 'Asset', value: title },

@@ -75,6 +75,7 @@ import type {
   BikroyNodeData,
   BdjobsNodeData,
   TelegramGlobalNodeData,
+  OverpassNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -109,7 +110,7 @@ import {
 import {
   buildGeoIntelUserPrompt,
   GEOINTEL_SYSTEM_PROMPT,
-  parseGeoIntelCluesResponse,
+  parseGeoIntelStructuredResponse,
 } from '../utils/geoIntel';
 import { resolvePivotSourceForNode } from '../utils/osintGraph';
 import {
@@ -317,6 +318,14 @@ import {
   runBackendTelegramGlobalSearch,
   sanitizeTelegramGlobalQuery,
 } from '../utils/telegramGlobalIntel';
+import {
+  DEFAULT_DHAKA_BBOX,
+  formatBoundingBoxText,
+  parseBoundingBoxInput,
+  parseOverpassFeaturesInput,
+  resolveCountryPresetBbox,
+  runBackendOverpassSearch,
+} from '../utils/overpassGeo';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -691,6 +700,7 @@ interface CanvasState {
   analyzingBdjobsEmploymentIds: Record<string, boolean>;
   searchingTelegramGlobalIds: Record<string, boolean>;
   analyzingTelegramLeaksIds: Record<string, boolean>;
+  searchingOverpassIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -783,6 +793,7 @@ interface CanvasState {
   addBikroyNode: (position?: { x: number; y: number }) => void;
   addBdjobsNode: (position?: { x: number; y: number }) => void;
   addTelegramGlobalNode: (position?: { x: number; y: number }) => void;
+  addOverpassNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -878,6 +889,10 @@ interface CanvasState {
   updateTelegramGlobalNodeData: (
     nodeId: string,
     patch: Partial<TelegramGlobalNodeData>,
+  ) => void;
+  updateOverpassNodeData: (
+    nodeId: string,
+    patch: Partial<OverpassNodeData>,
   ) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
@@ -1080,6 +1095,9 @@ interface CanvasState {
   analyzeTelegramLeaksForNode: (
     telegramGlobalNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runOverpassSearchForNode: (
+    overpassNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -1179,6 +1197,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingBdjobsEmploymentIds: {},
   searchingTelegramGlobalIds: {},
   analyzingTelegramLeaksIds: {},
+  searchingOverpassIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -3073,11 +3092,109 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    if (sourceNode && targetNode && targetNode.data.kind === 'overpass') {
+      let pipedFeaturesJson: string | null = null;
+      let pipedCountryHint: string | null = null;
+
+      if (sourceNode.data.kind === 'geoIntel') {
+        const feats = sourceNode.data.features ?? [];
+        const hint = sourceNode.data.countryHint ?? null;
+        if (sourceNode.data.rawGeoJson?.trim()) {
+          pipedFeaturesJson = sourceNode.data.rawGeoJson;
+          pipedCountryHint = hint;
+        } else if (feats.length > 0 || hint) {
+          pipedFeaturesJson = JSON.stringify(
+            { features: feats, country_hint: hint },
+            null,
+            2,
+          );
+          pipedCountryHint = hint;
+        } else if (sourceNode.data.clues.length > 0) {
+          const fallbackFeats = sourceNode.data.clues
+            .map((c) => c.observation)
+            .slice(0, 5);
+          pipedFeaturesJson = JSON.stringify(
+            { features: fallbackFeats, country_hint: null },
+            null,
+            2,
+          );
+        }
+      } else if (sourceNode.data.kind === 'text') {
+        if (sourceNode.data.rawText.trim()) {
+          pipedFeaturesJson = sourceNode.data.rawText.trim();
+        }
+      } else if (sourceNode.data.kind === 'chat') {
+        const lastAssistant = [...sourceNode.data.messages]
+          .reverse()
+          .find((m) => m.role === 'assistant');
+        if (lastAssistant?.content.trim()) {
+          pipedFeaturesJson = lastAssistant.content.trim();
+        }
+      }
+
+      if (pipedFeaturesJson) {
+        const finalFeaturesInput = pipedFeaturesJson;
+        const presetBbox = resolveCountryPresetBbox(pipedCountryHint);
+        const defaultBboxStr = formatBoundingBoxText(DEFAULT_DHAKA_BBOX);
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 'overpass') {
+            return node;
+          }
+          const shouldUpdateBbox =
+            presetBbox &&
+            (!node.data.bboxInput.trim() ||
+              node.data.bboxInput.trim() === defaultBboxStr);
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              featuresInput: finalFeaturesInput,
+              ...(pipedCountryHint ? { countryHint: pipedCountryHint } : {}),
+              ...(shouldUpdateBbox
+                ? { bboxInput: formatBoundingBoxText(presetBbox) }
+                : {}),
+            } satisfies OverpassNodeData,
+          };
+        });
+      }
+    }
+
+    // OverpassNode -> GeoNode auto-piping (pipes first candidate pin lat/lon)
+    let pendingGeoFromOverpassId: string | null = null;
+    if (
+      sourceNode &&
+      targetNode &&
+      sourceNode.data.kind === 'overpass' &&
+      targetNode.data.kind === 'geo'
+    ) {
+      const firstPin = sourceNode.data.results[0];
+      if (firstPin) {
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 'geo') {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              latInput: String(firstPin.lat),
+              lonInput: String(firstPin.lon),
+            } satisfies GeoNodeData,
+          };
+        });
+        pendingGeoFromOverpassId = targetNode.id;
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingGeoFromOverpassId) {
+      void get().runGeoIntelForNode(pendingGeoFromOverpassId);
+    }
 
     if (pendingTelegramGlobalPipeTargetId) {
       void get().runTelegramGlobalSearchForNode(
@@ -3400,6 +3517,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addTelegramGlobalNode: (position) => {
     get().deployNode('telegramGlobalNode', position);
+  },
+
+  addOverpassNode: (position) => {
+    get().deployNode('overpassNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -4220,6 +4341,23 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies TelegramGlobalNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateOverpassNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'overpass') {
+          return node;
+        }
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies OverpassNodeData,
         };
       }),
     }));
@@ -8566,6 +8704,78 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     }
   },
 
+  runOverpassSearchForNode: async (overpassNodeId) => {
+    const overpassNode = get().nodes.find((n) => n.id === overpassNodeId);
+    if (!overpassNode || overpassNode.data.kind !== 'overpass') {
+      return { ok: false, error: 'OverpassNode not found.' };
+    }
+
+    const parsedFeatures = parseOverpassFeaturesInput(
+      overpassNode.data.featuresInput,
+    );
+    if (parsedFeatures.features.length === 0) {
+      return {
+        ok: false,
+        error:
+          'Connect a GeoIntelNode or enter features JSON (e.g., { "features": ["arched bridge", "river"] }).',
+      };
+    }
+
+    const bboxCheck = parseBoundingBoxInput(overpassNode.data.bboxInput);
+    if (!bboxCheck.valid) {
+      return { ok: false, error: bboxCheck.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      searchingOverpassIds: {
+        ...s.searchingOverpassIds,
+        [overpassNodeId]: true,
+      },
+    }));
+
+    try {
+      const results = await runBackendOverpassSearch({
+        features: parsedFeatures.features,
+        bbox: bboxCheck.bbox,
+        countryHint:
+          parsedFeatures.countryHint ?? overpassNode.data.countryHint ?? null,
+      });
+
+      get().updateOverpassNodeData(overpassNodeId, {
+        bboxInput: formatBoundingBoxText(bboxCheck.bbox),
+        ...(parsedFeatures.countryHint
+          ? { countryHint: parsedFeatures.countryHint }
+          : {}),
+        hasSearched: true,
+        results,
+        metadata: {
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'MEDIUM',
+          source: 'OpenStreetMap Overpass QL',
+        },
+      });
+
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Overpass spatial search failed.',
+      };
+    } finally {
+      set((s) => ({
+        searchingOverpassIds: {
+          ...s.searchingOverpassIds,
+          [overpassNodeId]: false,
+        },
+      }));
+    }
+  },
+
   runEmailIntelForNode: async (emailNodeId) => {
     const emailNode = get().nodes.find((n) => n.id === emailNodeId);
     if (!emailNode || emailNode.data.kind !== 'email') {
@@ -8840,15 +9050,48 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         images: [inlinePart],
       });
 
-      const parsedClues = parseGeoIntelCluesResponse(rawOutput);
-      if (parsedClues.length === 0) {
-        throw new Error('Model returned an empty GEOINT clues list.');
+      const structured = parseGeoIntelStructuredResponse(rawOutput);
+      if (structured.features.length === 0 && structured.clues.length === 0) {
+        throw new Error('Model returned an empty GEOINT features list.');
       }
 
       get().updateGeoIntelNodeData(geoIntelNodeId, {
-        clues: parsedClues,
+        clues: structured.clues,
+        features: structured.features,
+        countryHint: structured.country_hint,
+        rawGeoJson: structured.normalizedJson,
         sourceTitle: connectedImage.title,
+        metadata: {
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'LOW',
+          source: 'Multimodal GEOINT Vision',
+        },
       });
+
+      // Automatically forward fresh GEOINT JSON to any downstream OverpassNode already wired
+      const currentState = get();
+      const connectedOverpassTargets = currentState.edges
+        .filter((e) => e.source === geoIntelNodeId)
+        .map((e) => e.target);
+      for (const targetId of connectedOverpassTargets) {
+        const targetNode = currentState.nodes.find((n) => n.id === targetId);
+        if (targetNode && targetNode.data.kind === 'overpass') {
+          const preset = resolveCountryPresetBbox(structured.country_hint);
+          const defaultBboxStr = formatBoundingBoxText(DEFAULT_DHAKA_BBOX);
+          const shouldSetPreset =
+            preset &&
+            (!targetNode.data.bboxInput.trim() ||
+              targetNode.data.bboxInput.trim() === defaultBboxStr);
+          get().updateOverpassNodeData(targetId, {
+            featuresInput: structured.normalizedJson,
+            countryHint: structured.country_hint,
+            ...(shouldSetPreset
+              ? { bboxInput: formatBoundingBoxText(preset) }
+              : {}),
+          });
+        }
+      }
 
       return { ok: true };
     } catch (error) {

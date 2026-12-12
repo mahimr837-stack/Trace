@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
-import { Loader2, Radar } from 'lucide-react';
+import { Globe2, Loader2, Radar } from 'lucide-react';
 import type { GeoIntelNodeData } from '../../types/osint';
 import { useCanvasStore } from '../../store/useCanvasStore';
 import {
@@ -8,6 +8,7 @@ import {
   HANDLE_IDS,
 } from '../../utils/osintGraph';
 import { getProviderMeta } from '../../utils/llmProviders';
+import { IntelProvenanceBadge } from './IntelProvenanceBadge';
 
 export function GeoIntelNode({
   id,
@@ -18,11 +19,14 @@ export function GeoIntelNode({
   const edges = useCanvasStore((state) => state.edges);
   const provider = useCanvasStore((state) => state.provider);
   const model = useCanvasStore((state) => state.model);
-  const isExtracting = useCanvasStore(
-    (state) => Boolean(state.extractingGeoIntelIds[id]),
+  const isExtracting = useCanvasStore((state) =>
+    Boolean(state.extractingGeoIntelIds[id]),
   );
   const extractGeoIntelCluesForNode = useCanvasStore(
     (state) => state.extractGeoIntelCluesForNode,
+  );
+  const updateGeoIntelNodeData = useCanvasStore(
+    (state) => state.updateGeoIntelNodeData,
   );
 
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +38,23 @@ export function GeoIntelNode({
 
   const providerMeta = getProviderMeta(provider);
   const clues = data.clues ?? [];
+  const features = data.features ?? [];
+  const countryHint = data.countryHint ?? null;
+
+  const jsonPreview = useMemo(() => {
+    if (data.rawGeoJson?.trim()) return data.rawGeoJson;
+    if (features.length > 0 || countryHint) {
+      return JSON.stringify(
+        {
+          features,
+          country_hint: countryHint,
+        },
+        null,
+        2,
+      );
+    }
+    return '';
+  }, [countryHint, data.rawGeoJson, features]);
 
   const handleExtract = async () => {
     setError(null);
@@ -47,130 +68,150 @@ export function GeoIntelNode({
     <div
       data-testid={`geointel-node-${id}`}
       data-has-source={connectedImage ? 'true' : 'false'}
-      data-clue-count={String(clues.length)}
-      className={`relative w-88 rounded-xl border bg-white transition-shadow duration-150 ${
-        selected
-          ? 'border-neutral-900 shadow-md'
-          : 'border-neutral-200/90 shadow-sm'
+      data-clue-count={String(features.length || clues.length)}
+      className={`relative w-[352px] rounded-xl border bg-gray-900 text-gray-100 transition-colors ${
+        selected ? 'border-gray-500' : 'border-gray-700'
       }`}
     >
-      {/* Left Input Handle accepting ImageNode / EnhanceNode */}
+      {/* Left Input Handle accepting ImageNode / EnhanceNode / CropNode */}
       <Handle
         type="target"
         position={Position.Left}
         id={HANDLE_IDS.GEOINTEL_IN}
         aria-label={`Image input for ${data.title}`}
-        className="!h-3.5 !w-3.5 !border-2 !border-white !bg-[#ff4d4d] !shadow-xs"
+        className="!h-2.5 !w-2.5 !border !border-gray-500 !bg-gray-900"
+      />
+
+      {/* Right Output Handle piping structured JSON to OverpassNode */}
+      <Handle
+        type="source"
+        position={Position.Right}
+        id={HANDLE_IDS.GEOINTEL_OUT}
+        aria-label={`GEOINT JSON output from ${data.title}`}
+        className="!h-2.5 !w-2.5 !border !border-gray-500 !bg-gray-900"
       />
 
       {/* Header */}
-      <div className="border-b border-neutral-100 px-3.5 py-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <Radar className="h-4 w-4 shrink-0 text-[#ff4d4d]" />
-            <h3 className="truncate text-sm font-semibold text-neutral-900">
-              {data.title}
-            </h3>
-          </div>
-          {clues.length > 0 && !isExtracting && (
-            <span className="font-mono-tabular shrink-0 text-[11px] font-medium text-neutral-500">
-              {clues.length} clue{clues.length === 1 ? '' : 's'}
-            </span>
-          )}
-        </div>
-        <p className="mt-1 truncate text-xs text-neutral-500">
-          {connectedImage
-            ? `Source: ${connectedImage.title}`
-            : 'No ImageNode connected'}
-        </p>
+      <div className="flex items-center gap-2 border-b border-gray-800 px-3 py-2">
+        <Radar className="h-3.5 w-3.5 shrink-0 text-gray-400" />
+        <input
+          type="text"
+          value={data.title}
+          onChange={(e) =>
+            updateGeoIntelNodeData(id, { title: e.target.value })
+          }
+          aria-label="GeoIntel node title"
+          className="nodrag min-w-0 flex-1 bg-transparent text-xs font-medium text-gray-100 placeholder-gray-500 focus:outline-none"
+          placeholder="GEOINT Extractor"
+        />
+        <span className="shrink-0 rounded border border-gray-800 bg-gray-950 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-gray-400">
+          GEOINT JSON
+        </span>
       </div>
 
       {/* Body */}
-      <div className="space-y-3 p-3.5">
-        <div className="nodrag space-y-2">
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="font-medium text-neutral-600">GEOINT Vision</span>
-            <span className="truncate text-neutral-400">
-              {providerMeta.name} · {model.trim() || providerMeta.defaultModel}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            disabled={isExtracting}
-            onClick={() => {
-              void handleExtract();
-            }}
-            data-testid={`extract-geointel-btn-${id}`}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900"
-          >
-            {isExtracting ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#ff4d4d]" />
-                <span>Extracting Clues...</span>
-              </>
-            ) : (
-              <span>Extract Clues</span>
-            )}
-          </button>
+      <div className="space-y-3 p-3">
+        <div className="flex items-center justify-between gap-2 text-[11px] text-gray-400">
+          <span className="truncate">
+            {connectedImage
+              ? `Source: ${connectedImage.title}`
+              : 'No ImageNode connected'}
+          </span>
+          <span className="shrink-0 font-mono text-[10px] text-gray-500">
+            {model.trim() || providerMeta.defaultModel}
+          </span>
         </div>
 
-        {/* Inline Error */}
+        <button
+          type="button"
+          disabled={isExtracting}
+          onClick={() => void handleExtract()}
+          data-testid={`extract-geointel-btn-${id}`}
+          className="nodrag flex w-full items-center justify-center gap-1.5 rounded-md border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-100 transition-colors hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {isExtracting ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-300" />
+              <span>Extracting OSM Features...</span>
+            </>
+          ) : (
+            <span>Extract Features (JSON)</span>
+          )}
+        </button>
+
+        <IntelProvenanceBadge metadata={data.metadata} />
+
         {error && (
           <div
+            role="alert"
             data-testid={`geointel-error-${id}`}
-            className="rounded-lg border border-red-200 bg-red-50/50 px-3 py-2 text-xs text-red-700"
+            className="rounded-md border border-gray-700 bg-gray-950 px-2.5 py-1.5 text-[11px] text-red-400"
           >
             {error}
           </div>
         )}
 
-        {/* Bulleted Clues List or Empty / Ready State */}
-        {!connectedImage && clues.length === 0 ? (
+        {!connectedImage && features.length === 0 && clues.length === 0 ? (
           <div
             data-testid={`geointel-empty-${id}`}
-            className="rounded-lg border border-dashed border-neutral-200 bg-neutral-50/70 px-3 py-6 text-center text-xs text-neutral-400"
+            className="rounded-md border border-dashed border-gray-800 bg-gray-950 px-3 py-5 text-center text-[11px] text-gray-400"
           >
-            Connect an ImageNode and click Extract Clues to catalog physical geolocation indicators.
+            Connect an ImageNode and click Extract Features to output strict JSON for OverpassNode.
           </div>
-        ) : connectedImage && !connectedImage.imageUrl && clues.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-neutral-200 bg-neutral-50/70 px-3 py-6 text-center text-xs text-neutral-400">
-            Connected frame has no image loaded yet.
+        ) : features.length > 0 || jsonPreview ? (
+          <div className="space-y-2">
+            {countryHint && (
+              <div className="flex items-center justify-between rounded-md border border-gray-800 bg-gray-950 px-2.5 py-1.5 text-[11px]">
+                <span className="inline-flex items-center gap-1.5 text-gray-400">
+                  <Globe2 className="h-3 w-3 text-gray-400" />
+                  <span>Country Hint</span>
+                </span>
+                <span className="font-mono font-medium text-gray-100">
+                  {countryHint}
+                </span>
+              </div>
+            )}
+
+            {features.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {features.map((feat) => (
+                  <span
+                    key={feat}
+                    className="rounded border border-gray-700 bg-gray-950 px-2 py-0.5 font-mono text-[10px] text-gray-200"
+                  >
+                    {feat}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <pre
+              data-testid={`geointel-json-output-${id}`}
+              className="nodrag nowheel max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-gray-800 bg-gray-950 p-2 font-mono text-[11px] leading-relaxed text-gray-300"
+            >
+              {jsonPreview}
+            </pre>
           </div>
         ) : clues.length > 0 ? (
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] text-neutral-500">
-              <span>Extracted Clues</span>
-              {data.sourceTitle && (
-                <span className="max-w-44 truncate text-neutral-400">
-                  {data.sourceTitle}
+          <ul
+            data-testid={`geointel-clue-list-${id}`}
+            className="nodrag nowheel max-h-48 space-y-1.5 overflow-y-auto rounded-md border border-gray-800 bg-gray-950 p-2.5 text-[11px] text-gray-200"
+          >
+            {clues.map((clue, index) => (
+              <li key={`${index}-${clue.category}`}>
+                <span className="font-semibold text-gray-100">
+                  {clue.category}:{' '}
                 </span>
-              )}
-            </div>
-            <ul
-              data-testid={`geointel-clue-list-${id}`}
-              className="nodrag nowheel max-h-64 list-disc space-y-2 overflow-y-auto rounded-lg border border-neutral-200/80 bg-[#fafafa] py-2.5 pl-6 pr-3 text-xs text-neutral-800"
-            >
-              {clues.map((clue, index) => (
-                <li
-                  key={`${index}-${clue.category}`}
-                  data-testid={`geointel-clue-item-${id}-${index}`}
-                  className="leading-relaxed marker:text-[#ff4d4d]"
-                >
-                  <span className="font-semibold text-neutral-900">
-                    {clue.category}:{' '}
-                  </span>
-                  <span className="text-neutral-700">{clue.observation}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
+                <span className="text-gray-300">{clue.observation}</span>
+              </li>
+            ))}
+          </ul>
         ) : (
           <div
             data-testid={`geointel-ready-${id}`}
-            className="rounded-lg border border-dashed border-neutral-200 bg-neutral-50/70 px-3 py-5 text-center text-xs text-neutral-500"
+            className="rounded-md border border-dashed border-gray-800 bg-gray-950 px-3 py-4 text-center text-[11px] text-gray-400"
           >
-            Image wired. Click Extract Clues to analyze architecture, vegetation, shadows, plates, signage, and infrastructure.
+            Image wired. Click Extract Features to generate searchable OSM features and country hint.
           </div>
         )}
       </div>

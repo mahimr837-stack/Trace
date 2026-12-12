@@ -810,6 +810,40 @@ function summarizeNodeForDossier(
         },
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 'geoIntel':
+      return {
+        ...base,
+        vector: 'Probabilistic GEOINT Feature Extraction',
+        inputs: {
+          sourceTitle: node.data.sourceTitle ?? null,
+        },
+        results: {
+          features: node.data.features ?? [],
+          country_hint: node.data.countryHint ?? null,
+          clueCount: node.data.clues.length,
+        },
+        aiAnalysis: null,
+      };
+    case 'overpass':
+      return {
+        ...base,
+        vector: 'Overpass QL Spatial Geolocation',
+        inputs: {
+          features: node.data.featuresInput || null,
+          bbox: node.data.bboxInput || null,
+          countryHint: node.data.countryHint ?? null,
+        },
+        results: {
+          candidateCount: node.data.results.length,
+          topCandidates: node.data.results.slice(0, 5).map((c) => ({
+            lat: c.lat,
+            lon: c.lon,
+            tags: c.tags,
+            streetViewUrl: `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${c.lat},${c.lon}`,
+          })),
+        },
+        aiAnalysis: null,
+      };
     default:
       return {
         ...base,
