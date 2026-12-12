@@ -63,6 +63,14 @@ import type { BikroyListing } from '../utils/bikroyIntel';
 import type { BdjobsListing } from '../utils/bdjobsIntel';
 import type { TelegramGlobalResultItem } from '../utils/telegramGlobalIntel';
 
+export type IntelConfidence = 'CONFIRMED' | 'SIGNAL' | 'UNVERIFIED';
+
+export interface IntelMetadata {
+  timestamp: string;
+  confidence: IntelConfidence;
+  source: string;
+}
+
 export interface OsintProject {
   id: string;
   name: string;
@@ -262,6 +270,7 @@ export interface ShodanNodeData {
   mode?: 'host' | 'search' | null;
   total?: number | null;
   results: ShodanHostResult[];
+  metadata?: IntelMetadata;
 }
 
 export interface ArchiveNodeData {
@@ -275,6 +284,7 @@ export interface ArchiveNodeData {
   reconResult?: ArchiveReconResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface IdentityNodeData {
@@ -286,6 +296,7 @@ export interface IdentityNodeData {
   results: IdentitySearchResultItem[];
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface DomainNodeData {
@@ -298,6 +309,7 @@ export interface DomainNodeData {
   warnings?: string[];
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface BreachNodeData {
@@ -310,6 +322,7 @@ export interface BreachNodeData {
   breaches: BreachRecord[];
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface CryptoNodeData {
@@ -320,6 +333,7 @@ export interface CryptoNodeData {
   lastResult: CryptoReconResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface WebNodeData {
@@ -329,6 +343,7 @@ export interface WebNodeData {
   lastResult: WebReconResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface IpIntelNodeData {
@@ -338,6 +353,7 @@ export interface IpIntelNodeData {
   lastResult: IpIntelResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface PhoneNodeData {
@@ -348,6 +364,7 @@ export interface PhoneNodeData {
   lastResult: PhoneIntelResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface CodeNodeData {
@@ -361,6 +378,7 @@ export interface CodeNodeData {
   results: CodeReconResultItem[];
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface GeoNodeData {
@@ -371,6 +389,7 @@ export interface GeoNodeData {
   lastResult: GeoLocateResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface TextNodeData {
@@ -398,6 +417,7 @@ export interface SocialNodeData {
   lastResult: RedditIntelResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface BlueskyNodeData {
@@ -407,6 +427,7 @@ export interface BlueskyNodeData {
   lastResult: BlueskyIntelResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface EmailNodeData {
@@ -418,6 +439,7 @@ export interface EmailNodeData {
   lastResult: EmailIntelResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface SearchNodeData {
@@ -427,6 +449,7 @@ export interface SearchNodeData {
   lastCheckedQuery?: string | null;
   hasSearched?: boolean;
   results: WebSearchResult[];
+  metadata?: IntelMetadata;
 }
 
 export interface WhoisNodeData {
@@ -436,6 +459,7 @@ export interface WhoisNodeData {
   lastResult: WhoisLookupResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface ThreatIntelNodeData {
@@ -446,6 +470,7 @@ export interface ThreatIntelNodeData {
   lastResult: ThreatIntelResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface DocMetaNodeData {
@@ -455,6 +480,7 @@ export interface DocMetaNodeData {
   lastResult: DocMetaResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface UrlTraceNodeData {
@@ -464,6 +490,7 @@ export interface UrlTraceNodeData {
   lastResult: UrlTraceResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface PasteNodeData {
@@ -473,6 +500,7 @@ export interface PasteNodeData {
   lastResult: PasteSearchResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface FaviconNodeData {
@@ -480,6 +508,7 @@ export interface FaviconNodeData {
   title: string;
   domainInput: string;
   lastResult: FaviconHashResult | null;
+  metadata?: IntelMetadata;
 }
 
 export interface TakeoverNodeData {
@@ -489,6 +518,7 @@ export interface TakeoverNodeData {
   lastResult: TakeoverCheckResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface CveNodeData {
@@ -500,6 +530,7 @@ export interface CveNodeData {
   results: CveRecord[];
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface S3NodeData {
@@ -511,6 +542,7 @@ export interface S3NodeData {
   results: S3BucketFinding[];
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface TwitterNodeData {
@@ -520,6 +552,7 @@ export interface TwitterNodeData {
   lastResult: TwitterIntelResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface UrlhausNodeData {
@@ -530,6 +563,7 @@ export interface UrlhausNodeData {
   lastResult: UrlhausIntelResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface VtRepNodeData {
@@ -540,6 +574,7 @@ export interface VtRepNodeData {
   lastResult: VtReputationResult | null;
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface MapperNodeData {
@@ -574,6 +609,7 @@ export interface BikroyNodeData {
   results: BikroyListing[];
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface BdjobsNodeData {
@@ -585,6 +621,7 @@ export interface BdjobsNodeData {
   results: BdjobsListing[];
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface TelegramGlobalNodeData {
@@ -596,6 +633,7 @@ export interface TelegramGlobalNodeData {
   results: TelegramGlobalResultItem[];
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export type OsintNodeData =

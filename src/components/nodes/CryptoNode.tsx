@@ -11,6 +11,7 @@ import type { CryptoNodeData } from '../../types/osint';
 import type { CryptoNetwork } from '../../utils/cryptoRecon';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
+import { IntelProvenanceBadge } from './IntelProvenanceBadge';
 
 function shortenHash(hash: string): string {
   if (hash.length <= 18) return hash;
@@ -153,6 +154,8 @@ export function CryptoNode({ id, data, selected }: NodeProps<CryptoNodeData>) {
             )}
           </button>
         </form>
+
+        <IntelProvenanceBadge metadata={data.metadata} />
 
         {traceError && (
           <div

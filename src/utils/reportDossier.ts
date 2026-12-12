@@ -1,5 +1,9 @@
 import type { Edge } from 'reactflow';
-import type { CaseClassification, OsintNode } from '../types/osint';
+import type {
+  CaseClassification,
+  IntelMetadata,
+  OsintNode,
+} from '../types/osint';
 
 export interface CompiledCaseMetadata {
   caseId: string;
@@ -16,6 +20,7 @@ export interface CompiledNodeSection {
   vector: string;
   title: string;
   hopDistance: number;
+  metadata: IntelMetadata | null;
   inputs: Record<string, unknown>;
   results: Record<string, unknown>;
   aiAnalysis: string | null;
@@ -32,8 +37,11 @@ export interface CompiledDossierJson {
   sources: CompiledNodeSection[];
 }
 
+export const REPORT_PROVENANCE_INSTRUCTION =
+  'When writing the executive summary, you MUST distinguish between CONFIRMED facts (deterministic data like IPs, DNS, WHOIS) and SIGNAL/UNVERIFIED data (social media matches, scraped listings). Do not state an unverified signal as a fact.';
+
 export const REPORT_EXECUTIVE_SUMMARY_PROMPT =
-  'You are an intelligence analyst. Review the following OSINT data collected across multiple vectors (network, identity, geolocation, etc.). Write a concise Executive Summary highlighting the key findings, potential vulnerabilities, and the likely nature of the target. Then, outline the next logical investigative steps.';
+  `You are an intelligence analyst. Review the following OSINT data collected across multiple vectors (network, identity, geolocation, etc.). Write a concise Executive Summary highlighting the key findings, potential vulnerabilities, and the likely nature of the target. Then, outline the next logical investigative steps. ${REPORT_PROVENANCE_INSTRUCTION}`;
 
 /**
  * Traverses all upstream nodes connected into `reportNodeId` via BFS
@@ -89,12 +97,20 @@ function summarizeNodeForDossier(
   node: OsintNode,
   hopDistance: number,
 ): CompiledNodeSection {
+  const rawMetadata =
+    'metadata' in node.data &&
+    node.data.metadata &&
+    typeof node.data.metadata === 'object'
+      ? (node.data.metadata as IntelMetadata)
+      : null;
+
   const base = {
     nodeId: node.id,
     nodeType: node.type ?? 'unknown',
     kind: node.data.kind,
     title: node.data.title || node.id,
     hopDistance,
+    metadata: rawMetadata,
   };
 
   switch (node.data.kind) {
@@ -949,7 +965,13 @@ export function renderDossierMarkdown(dossier: CompiledDossierJson): string {
   lines.push('', '---', '', '## Collected Intelligence', '');
 
   for (const src of dossier.sources) {
-    lines.push(`### ${src.title} (${src.vector})`, '');
+    lines.push(`### ${src.title} (${src.vector})`);
+    if (src.metadata) {
+      lines.push(
+        `**Confidence:** [${src.metadata.confidence}] | **Source:** ${src.metadata.source} | **Time:** ${src.metadata.timestamp}`,
+      );
+    }
+    lines.push('');
 
     const inputEntries = Object.entries(src.inputs).filter(
       ([, v]) => v !== null && v !== undefined && v !== '',

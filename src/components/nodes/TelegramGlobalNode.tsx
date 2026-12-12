@@ -12,6 +12,7 @@ import {
 import type { TelegramGlobalNodeData } from '../../types/osint';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
+import { IntelProvenanceBadge } from './IntelProvenanceBadge';
 import { readTelegramCredentialsFromStorage } from '../../utils/telegramGlobalIntel';
 import { saveGlobalOsintApiKeys } from '../../utils/globalSettings';
 
@@ -240,6 +241,8 @@ export function TelegramGlobalNode({
             )}
           </button>
         </form>
+
+        <IntelProvenanceBadge metadata={data.metadata} />
 
         {searchError && (
           <div

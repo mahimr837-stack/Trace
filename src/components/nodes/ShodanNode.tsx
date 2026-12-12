@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { ShodanNodeData } from '../../types/osint';
 import { useCanvasStore } from '../../store/useCanvasStore';
+import { IntelProvenanceBadge } from './IntelProvenanceBadge';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 
 export function ShodanNode({ id, data, selected }: NodeProps<ShodanNodeData>) {
@@ -187,6 +188,8 @@ export function ShodanNode({ id, data, selected }: NodeProps<ShodanNodeData>) {
             )}
           </button>
         </div>
+
+        <IntelProvenanceBadge metadata={data.metadata} />
 
         {/* Inline Error */}
         {error && (

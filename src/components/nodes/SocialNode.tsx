@@ -10,6 +10,7 @@ import {
 import type { SocialNodeData } from '../../types/osint';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
+import { IntelProvenanceBadge } from './IntelProvenanceBadge';
 
 function formatKarma(value: number): string {
   if (Math.abs(value) >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
@@ -137,6 +138,8 @@ export function SocialNode({ id, data, selected }: NodeProps<SocialNodeData>) {
             )}
           </button>
         </form>
+
+        <IntelProvenanceBadge metadata={data.metadata} />
 
         {lookupError && (
           <div

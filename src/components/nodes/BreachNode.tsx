@@ -5,6 +5,7 @@ import type { BreachNodeData } from '../../types/osint';
 import type { BreachQueryType } from '../../utils/breachIntel';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
+import { IntelProvenanceBadge } from './IntelProvenanceBadge';
 
 function formatRecords(records: number | null): string | null {
   if (records === null) return null;
@@ -141,6 +142,8 @@ export function BreachNode({ id, data, selected }: NodeProps<BreachNodeData>) {
             )}
           </button>
         </form>
+
+        <IntelProvenanceBadge metadata={data.metadata} />
 
         {checkError && (
           <div

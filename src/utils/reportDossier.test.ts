@@ -8,6 +8,7 @@ import {
   compileReportDossier,
   renderDossierMarkdown,
   REPORT_EXECUTIVE_SUMMARY_PROMPT,
+  REPORT_PROVENANCE_INSTRUCTION,
 } from './reportDossier';
 import {
   createOsintNode,
@@ -628,5 +629,124 @@ describe('ReportNode graph validation (REPORT_IN)', () => {
     // TelegramGlobal assertions (top 5 included, #6 omitted)
     assert.ok(md.includes('[BD Leak Channel #5]'));
     assert.equal(md.includes('[BD Leak Channel #6]'), false);
+  });
+
+  it('stamps and renders IntelMetadata provenance ([CONFIRMED] vs [SIGNAL]) in Markdown and LLM Executive Summary prompt', () => {
+    const reportNode = createOsintNode({
+      nodeType: 'reportNode',
+      index: 1,
+      existingNodes: [],
+    });
+
+    const domainNode: OsintNode = {
+      id: 'domain-10',
+      type: 'domainNode',
+      position: { x: 0, y: 0 },
+      data: {
+        kind: 'domain',
+        title: 'Domain Recon: example.com',
+        domainInput: 'example.com',
+        lastCheckedDomain: 'example.com',
+        dns: {
+          A: ['1.2.3.4'],
+          AAAA: [],
+          MX: [],
+          TXT: [],
+          NS: [],
+        },
+        subdomains: [],
+        metadata: {
+          timestamp: '2026-12-12T10:00:00Z',
+          confidence: 'CONFIRMED',
+          source: 'DNS Resolver',
+        },
+      },
+    };
+
+    const bikroyNode: OsintNode = {
+      id: 'bikroy-11',
+      type: 'bikroyNode',
+      position: { x: 0, y: 200 },
+      data: {
+        kind: 'bikroy',
+        title: 'Bikroy Classifieds',
+        queryInput: '01712345678',
+        lastCheckedQuery: '01712345678',
+        hasSearched: true,
+        results: [
+          {
+            title: 'Laptop Listing',
+            url: 'https://bikroy.com/en/ad/laptop',
+            price: 'Tk 55,000',
+            location: 'Dhaka',
+            seller: 'SellerA',
+          },
+        ],
+        metadata: {
+          timestamp: '2026-12-12T10:05:00Z',
+          confidence: 'SIGNAL',
+          source: 'Bikroy Scraper',
+        },
+      },
+    };
+
+    const dossier = compileReportDossier({
+      reportNodeId: reportNode.id,
+      reportTitle: 'Provenance Audit Brief',
+      nodes: [reportNode, domainNode, bikroyNode],
+      edges: [
+        {
+          id: 'e-dom',
+          source: domainNode.id,
+          target: reportNode.id,
+          sourceHandle: HANDLE_IDS.DOMAIN_OUT,
+          targetHandle: HANDLE_IDS.REPORT_IN,
+        },
+        {
+          id: 'e-bik',
+          source: bikroyNode.id,
+          target: reportNode.id,
+          sourceHandle: HANDLE_IDS.BIKROY_OUT,
+          targetHandle: HANDLE_IDS.REPORT_IN,
+        },
+      ],
+      generatedAt: '2026-12-12T10:10:00.000Z',
+    });
+
+    const domSection = dossier.sources.find((s) => s.nodeId === 'domain-10');
+    assert.deepEqual(domSection?.metadata, {
+      timestamp: '2026-12-12T10:00:00Z',
+      confidence: 'CONFIRMED',
+      source: 'DNS Resolver',
+    });
+
+    const bikSection = dossier.sources.find((s) => s.nodeId === 'bikroy-11');
+    assert.deepEqual(bikSection?.metadata, {
+      timestamp: '2026-12-12T10:05:00Z',
+      confidence: 'SIGNAL',
+      source: 'Bikroy Scraper',
+    });
+
+    const md = renderDossierMarkdown(dossier);
+    assert.ok(
+      md.includes(
+        '**Confidence:** [CONFIRMED] | **Source:** DNS Resolver | **Time:** 2026-12-12T10:00:00Z',
+      ),
+    );
+    assert.ok(
+      md.includes(
+        '**Confidence:** [SIGNAL] | **Source:** Bikroy Scraper | **Time:** 2026-12-12T10:05:00Z',
+      ),
+    );
+
+    const prompt = buildReportExecutiveSummaryPrompt(dossier);
+    assert.ok(prompt.includes(REPORT_PROVENANCE_INSTRUCTION));
+    assert.ok(
+      prompt.includes(
+        'When writing the executive summary, you MUST distinguish between CONFIRMED facts (deterministic data like IPs, DNS, WHOIS) and SIGNAL/UNVERIFIED data (social media matches, scraped listings). Do not state an unverified signal as a fact.',
+      ),
+    );
+    assert.ok(prompt.includes('"confidence": "CONFIRMED"'));
+    assert.ok(prompt.includes('"confidence": "SIGNAL"'));
   });
 });

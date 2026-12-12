@@ -10,6 +10,7 @@ import {
 import type { IpIntelNodeData } from '../../types/osint';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
+import { IntelProvenanceBadge } from './IntelProvenanceBadge';
 
 function formatRegDate(iso: string | null): string {
   if (!iso) return 'Unknown';
@@ -133,6 +134,8 @@ export function IpIntelNode({ id, data, selected }: NodeProps<IpIntelNodeData>) 
             )}
           </button>
         </form>
+
+        <IntelProvenanceBadge metadata={data.metadata} />
 
         {lookupError && (
           <div

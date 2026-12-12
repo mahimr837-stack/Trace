@@ -12,6 +12,7 @@ import {
 import type { DomainNodeData } from '../../types/osint';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
+import { IntelProvenanceBadge } from './IntelProvenanceBadge';
 
 export function DomainNode({ id, data, selected }: NodeProps<DomainNodeData>) {
   const updateDomainNodeData = useCanvasStore(
@@ -146,6 +147,8 @@ export function DomainNode({ id, data, selected }: NodeProps<DomainNodeData>) {
             )}
           </button>
         </form>
+
+        <IntelProvenanceBadge metadata={data.metadata} />
 
         {reconError && (
           <div

@@ -11,6 +11,7 @@ import {
 import type { BikroyNodeData } from '../../types/osint';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
+import { IntelProvenanceBadge } from './IntelProvenanceBadge';
 
 export function BikroyNode({ id, data, selected }: NodeProps<BikroyNodeData>) {
   const updateBikroyNodeData = useCanvasStore((s) => s.updateBikroyNodeData);
@@ -125,6 +126,8 @@ export function BikroyNode({ id, data, selected }: NodeProps<BikroyNodeData>) {
             )}
           </button>
         </form>
+
+        <IntelProvenanceBadge metadata={data.metadata} />
 
         {searchError && (
           <div

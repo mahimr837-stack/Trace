@@ -11,6 +11,7 @@ import type { IdentityNodeData } from '../../types/osint';
 import type { IdentityQueryType } from '../../utils/identitySearch';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
+import { IntelProvenanceBadge } from './IntelProvenanceBadge';
 
 export function IdentityNode({ id, data, selected }: NodeProps<IdentityNodeData>) {
   const updateIdentityNodeData = useCanvasStore(
@@ -159,6 +160,8 @@ export function IdentityNode({ id, data, selected }: NodeProps<IdentityNodeData>
             )}
           </button>
         </form>
+
+        <IntelProvenanceBadge metadata={data.metadata} />
 
         {enumError && (
           <div
