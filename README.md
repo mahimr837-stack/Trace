@@ -1,159 +1,140 @@
-# Trace | OSINT Canvas
+# Traceboard OSINT Canvas
 
-**Trace** (`trace-osint`) is a visual, node-based Open Source Intelligence (OSINT) and digital forensics investigation platform. Built around an infinite interactive canvas, Trace combines multi-project case management, client-side image/audio/video forensics, real-time mobile field capture sync, native cross-platform username pivoting, and multi-provider AI synthesis in a single self-hosted Node process.
-
----
-
-## Key Capabilities
-
-- **Infinite Node-Based Investigation Canvas**: Wire evidence frames, metadata extractors, forensic filters, geolocation nodes, and AI analysis threads together using directed visual pipelines.
-- **Multi-Project Case Dashboard**: Create, rename, switch between, and persist multiple independent OSINT investigations automatically in browser IndexedDB, or export complete case files (`osint_case.json`).
-- **Real-Time Mobile Companion Sync**: Capture or select field photos on your phone and beam them directly onto the desktop canvas over a zero-configuration WebSocket relay (`/sync`) from the built-in mobile web app (`/mobile`).
-- **Multi-Provider AI Synthesis (BYOK)**: Connect Google Gemini, OpenAI, Anthropic Claude, OpenRouter, DeepSeek, or Mistral for multimodal visual reasoning, GEOINT clue extraction, targeted Google Dork synthesis, and forensic suspect composites.
+A local-first, graph-based OSINT intelligence platform. Wire data from images, text, and domains into automated nodes to map infrastructure, trace digital footprints, and generate PDF dossiers.
 
 ---
 
-## OSINT & Forensics Nodes
+## Core Nodes
 
-| Node | Purpose |
-| :--- | :--- |
-| **Image Node** | Evidence frame container supporting local upload, drag-and-drop, interactive region cropping (spawning child nodes), and live mobile WebSocket injection. |
-| **Chat & Result Nodes** | Dual-handle AI analyst thread supporting **Global Context** (outer edge) and **Specific Prompt Context** (inner dock) across wired images, OCR text, and EXIF metadata. |
-| **OCR Node** | In-browser optical character recognition powered by Tesseract.js Web Workers for extracting signage, badges, license plates, and document text. |
-| **EXIF Node** | Binary EXIF/IPTC/XMP metadata parser extracting camera make/model, capture timestamps, and decimal GPS coordinates. |
-| **Enhance Node** | Client-side 2x/4x bicubic super-resolution upscaling with a 3×3 sharpening convolution filter for low-resolution crops. |
-| **Forensics Node (ELA)** | Error Level Analysis (ELA) recompression engine with adjustable diff amplification (`5x`–`40x`) to highlight spliced or digitally manipulated regions. |
-| **Face Node** | Neural face detection (`@vladmandic/face-api` SSD MobileNetV1) that draws confidence bounding boxes and extracts isolated face crops. |
-| **Video Node** | HTML5 video timeline scrubber and batch interval frame extractor (`1s` / `5s` intervals) that spawns individual `ImageNode` frames onto the canvas. |
-| **Doppler Node** | Acoustic forensics analyzer using the Web Audio API and a Radix-2 Cooley-Tukey FFT engine to render spectrograms and estimate source velocity / closest point of approach (CPA). |
-| **Map Node** | Interactive Leaflet / OpenStreetMap geospatial viewer that plots GPS coordinates automatically from upstream `ExifNode` or `ChatNode` findings. |
-| **Reverse Search Node** | Multi-engine visual reverse search launcher for Google Lens, Yandex Images, and TinEye. |
-| **GeoIntel Node** | Multimodal AI GEOINT analyst that inspects connected frames for architecture, vegetation, sun/shadow azimuth, driving side, signage, and utility infrastructure. |
-| **GeoSpy Node** | AI geolocation prediction node estimating latitude, longitude, confidence score, and location summary via `/api/osint/geospy`. |
-| **Dork Node** | Automated Google Dork generator that synthesizes 10 advanced search queries (`site:`, `inurl:`, `filetype:`, `intitle:`, `intext:`) from connected OCR, EXIF, or Chat text across *General OSINT*, *Social Media*, *Vulnerable Servers*, or *Documents/Leaks*. |
-| **Pivot Node** | Native JavaScript cross-platform username reconnaissance engine that checks 7 platforms in parallel (**GitHub, Reddit, Instagram, TikTok, Pinterest, Twitch, Steam**) with 5-second `AbortController` timeouts and soft-404 / WAF detection. |
-| **Suspect Node** | Forensic composite generator combining analyst descriptions with connected OCR/Chat/Image context via Google Imagen 3 (`imagen-3.0-generate-001`) or OpenAI DALL-E 3 (`dall-e-3`). |
+Traceboard connects specialized intelligence, forensics, and synthesis nodes on an interactive React Flow canvas. Output handles auto-pipe extracted indicators into downstream nodes, the **Entity Mapper**, and the **Report Dossier** exporter.
 
----
+### Infrastructure
+- **Domain**: DNS record enumeration (`A`, `AAAA`, `MX`, `TXT`, `NS`), subdomain discovery, WHOIS/RDAP registration analysis, and Subdomain Takeover checks.
+- **IP Intel**: Geolocation, ISP/organization attribution, hosting/proxy/mobile flags, and RDAP network allocation.
+- **ASN**: Autonomous System ownership, BGP routing context, and network block correlation.
+- **TLS Cert**: Certificate transparency and TLS metadata inspection for host and domain pivoting.
+- **Favicon Hash**: Downloads site favicons, computes MurmurHash3 (`mmh3`) and MD5 hashes, and generates direct pivot links to Shodan and Censys.
+- **Port Scanner**: Exposed service and port reconnaissance across target infrastructure (paired with Web Stack & CVE/NVD lookup).
+- **S3 Scanner**: AWS S3 bucket permutation scanner detecting publicly listable (`200 OK`) and private (`403 Forbidden`) cloud storage buckets.
 
-## Installation & Quick Start
+### Identity & Social
+- **Identity (Username)**: Cross-platform username enumeration and footprint correlation.
+- **Email**: Email validation, DNS/MX/SPF/DMARC intelligence, and raw SMTP header tracing.
+- **Phone**: International phone parsing (`libphonenumber-js`), carrier/region lookup, and messaging deep-links.
+- **Discord**: Public Discord identifier and profile pivoting.
+- **Telegram Global**: MTProto user-client (`GramJS`) global search across public Telegram channels for phone numbers, NIDs, emails, and leak dumps without joining channels.
+- **Bluesky**: Public AT Protocol profile and recent post/reply/repost harvesting with AI behavioral profiling.
+- **Twitter (X)**: Public Syndication API timeline extraction and behavioral/OPSEC analysis.
 
-### Option 1: Global CLI Installation (Recommended)
+### Data & Leaks
+- **Breach**: Public breach exposure checks and compromised data-class analysis.
+- **IntelX (Dark Web)**: Intelligence X lookup integration for leaked records and dark web references.
+- **Pastebin**: Public paste archive search (`psbdmp.ws`) retrieving raw paste dumps and credential-leak context.
+- **Doc Metadata (OCR)**: Downloads remote PDFs, extracts `/Info` and Adobe XMP blocks via `exifreader`, and automatically falls back to `pdfjs-dist` page rendering + `tesseract.js` OCR for scanned documents (such as scanned NIDs or licenses).
 
-Install `trace-osint` globally via `npm` or `pnpm` to launch Trace from any terminal like `n8n`:
+### Localized (Bangladesh)
+- **Bikroy**: Scrapes public Bikroy.com classifieds listings by phone number or name to extract ad titles, prices, locations, and seller patterns.
+- **BDJobs**: Queries public BDJobs listings by name, email, or company to map employment history, corporate affiliations, and hiring focus.
 
-```bash
-npm install -g trace-osint
-# Or using pnpm:
-pnpm add -g trace-osint
-```
+### Threat Intel
+- **Shodan**: Host, port, banner, and service intelligence powered by the Shodan API.
+- **VirusTotal**: Domain and IP reputation scoring, multi-engine detection stats, and passive DNS resolution history.
+- **AlienVault OTX**: Open Threat Exchange pulse lookups, malware family attribution, and indicator tags.
+- **URLhaus**: Real-time abuse.ch malware distribution checks for suspicious URLs and hosts.
 
-Start the production server:
-
-```bash
-trace
-```
-
-By default, Trace binds strictly to localhost (`http://127.0.0.1:3000`) and prints a fresh **6-digit WebSocket PIN** (`🔒 WebSocket PIN: 123456`) on startup:
-- **Desktop OSINT Canvas**: [http://127.0.0.1:3000](http://127.0.0.1:3000)
-- **Mobile Companion App**: [http://127.0.0.1:3000/mobile](http://127.0.0.1:3000/mobile)
-- **WebSocket Sync Relay**: `ws://127.0.0.1:3000/sync` (requires `{ "type": "auth", "pin": "<6-digit PIN>" }`)
-
-To connect your phone over a **trusted private Wi-Fi network** (or use a custom port):
-
-```bash
-HOST=0.0.0.0 trace
-# Or with a custom port:
-HOST=0.0.0.0 PORT=8080 trace
-```
-
-Then open `http://<YOUR_LAN_IP>:3000/mobile` on your phone, tap **Pair**, and enter the 6-digit PIN printed in your terminal.
+### Utility & Forensics
+- **Text Extractor**: Bulk entity extraction (emails, domains, IPs, URLs, phones, crypto wallets) with selective handle piping.
+- **URL Tracer**: Manual hop-by-hop HTTP redirect chain tracer with SSRF protection and tracking parameter extraction (`utm_*`, `fbclid`, `gclid`).
+- **Geo (Nominatim)**: Reverse geocoding and geospatial terrain context from coordinates.
+- **Entity Mapper (Mermaid)**: Automatically traverses upstream nodes and generates a dark-mode Mermaid.js `graph TD` relationship map with SVG export.
+- **Report Export (PDF / JSON / MD)**: Compiles connected investigation vectors and optional **Case Metadata** attribution into an AI-synthesized Executive Summary dossier exportable as printable light-mode **PDF**, **Markdown (`.md`)**, or **JSON**.
+- **Visual & Media Forensics**: Deep image metadata sweep (EXIF, XMP, IPTC, ICC, Thumbnail), PimEyes facial search deep-link, Error Level Analysis (ELA), face detection, video frame extraction, acoustic Doppler analysis, and full canvas **Project Save / Load** (`.json`).
 
 ---
 
-### Option 2: Local Development from Source
+## Installation Guide
 
-1. **Clone the repository and install dependencies**:
+### Prerequisites
+- **Node.js** v20+ (LTS recommended)
+- **Git**
+
+### Step-by-Step Setup
+
+1. **Clone the repository:**
    ```bash
-   git clone https://github.com/mahimr837-stack/Osint.git
-   cd Osint
-   pnpm install
-   cd mobile && pnpm install && cd ..
+   git clone https://github.com/mahimr837-stack/Trace.git traceboard
+   cd traceboard
    ```
 
-2. **Start the development server (with Vite HMR + WebSocket & OSINT APIs on port 3000)**:
+2. **Install `pnpm` (if not already installed):**
+   ```bash
+   npm install -g pnpm
+   ```
+
+3. **Install dependencies:**
+   ```bash
+   pnpm install
+   ```
+
+4. **Approve native build scripts (CRITICAL):**
+   If prompted about build scripts (or if you see `ERR_PNPM_IGNORED_BUILDS`), run:
+   ```bash
+   pnpm approve-builds
+   ```
+   Select all listed packages using the **Spacebar** (or press `a` to select all), then press **Enter** to confirm.
+
+5. **Start the development server:**
    ```bash
    pnpm dev
    ```
 
-3. **Build for production (Desktop + Mobile + Bundled Server)**:
-   ```bash
-   pnpm build
-   pnpm start
-   ```
+6. **Open Traceboard in your browser:**
+   Navigate to [http://localhost:3000](http://localhost:3000).
 
-4. **Install globally from your local checkout**:
-   ```bash
-   pnpm add -g .
-   trace
-   ```
-
----
-
-## Bring Your Own Key (BYOK)
-
-Trace uses a **Bring Your Own Key (BYOK)** architecture so you control your own AI provider credentials and usage:
-
-1. Open the **Trace Dashboard** at [http://127.0.0.1:3000](http://127.0.0.1:3000).
-2. Click the **Settings (gear icon)** in the top-right navigation bar next to **New Project**.
-3. Select your preferred **AI Provider**:
-   - **Google** (`GEMINI_API_KEY` — Gemini 2.5 / 3.1 / 4 & Imagen 3)
-   - **OpenAI** (`OPENAI_API_KEY` — GPT-4o / GPT-4.1 / o4-mini & DALL-E 3)
-   - **Anthropic** (`ANTHROPIC_API_KEY` — Claude 3.5 / 3.7 Sonnet & Haiku)
-   - **OpenRouter** (`OPENROUTER_API_KEY` — Multi-model router)
-   - **DeepSeek** (`DEEPSEEK_API_KEY` — DeepSeek Chat & Reasoner)
-   - **Mistral** (`MISTRAL_API_KEY` — Pixtral Large & Mistral Large)
-4. Paste your **API Key**, choose a preset or custom model identifier, and click **Save Settings**.
-
-Your provider selection and API key are stored locally in your browser's `localStorage` and persist across all investigations and page reloads. If no key is configured, AI-powered nodes (`ChatNode`, `DorkNode`, `GeoIntelNode`, `SuspectNode`) will prompt you with:
-> *"Please set your API key in the Dashboard Settings."*
-
-### Optional Server Environment Variables (`.env`)
-
-You can also copy `.env.example` to `.env` to provide server-level fallback keys or configure host binding, CORS, and timeouts:
-
-```dotenv
-GEMINI_API_KEY=
-GEOSPY_API_KEY=
-OPENAI_API_KEY=
-ANTHROPIC_API_KEY=
-OPENROUTER_API_KEY=
-DEEPSEEK_API_KEY=
-MISTRAL_API_KEY=
-HOST=127.0.0.1
-PORT=3000
-CORS_ORIGINS=http://127.0.0.1:3000,http://localhost:3000,http://localhost:5173
-OSINT_TIMEOUT_MS=5000
-```
-
----
-
-## Testing
-
-Run the unit test suite and the live server smoke test:
+### Production Build & Tests
 
 ```bash
-# Run unit tests (97 tests across graph, forensics, dorks, pivot, and global settings)
+# Run the full unit test suite
 pnpm exec tsx --test src/utils/*.test.ts
 
-# Run end-to-end HTTP + PIN-authenticated WebSocket + Native OSINT smoke test against port 3000
-node scripts/smoke-test.js
+# Build desktop UI, mobile companion app, and bundled Node server
+pnpm build
+
+# Start production server
+pnpm start
 ```
 
 ---
 
-## Limitations & Disclaimers
+## Troubleshooting
 
-- **Error Level Analysis (ELA) Is a Heuristic, Not Proof**: The Forensics Node's ELA overlay compares JPEG recompression residuals to surface areas with differing compression histories. Re-saving an image, social media platform transcoding, camera sharpening, or high-contrast edges can all produce bright ELA regions without any manipulation. ELA outputs are investigative heuristics only and **must never be treated as definitive proof of tampering or authenticity**.
-- **Suspect Node Generates AI Sketches, Not Forensic Evidence**: The Suspect Node uses generative AI image models (OpenAI DALL-E 3 / Google Imagen 3) to synthesize illustrative composite sketches from analyst text and connected context. Because generative models hallucinate facial features and details, generated composites are strictly for exploratory visualization and **must not be treated as forensic evidence, official facial composites, or reliable identification**.
-- **Local, Personal Use & Network Security**: Trace is designed for local, personal OSINT research and investigation workflows. By default, the server binds exclusively to `127.0.0.1` (localhost) so it is unreachable from other devices on your network. Only bind to all interfaces (`HOST=0.0.0.0 trace`) when operating on a **trusted private network** (such as a home Wi-Fi network for mobile photo sync), and keep your session's 6-digit WebSocket PIN private. Do not expose Trace directly to the public internet without a hardened reverse proxy and authentication layer.
+### `ERR_PNPM_IGNORED_BUILDS` (Windows & Termux / Linux)
+By default, `pnpm` v10+ blocks lifecycle/build scripts for dependencies with native or compiled bindings (such as **TensorFlow**, **Tesseract**, **Canvas**, and **Protobuf**) as a supply-chain security precaution.
+
+**Fix:**
+1. Run `pnpm approve-builds` in the project root.
+2. Select all blocked packages with the **Spacebar** and press **Enter**.
+3. Re-run `pnpm install` if any native binaries were skipped during the initial install.
+
+### API Keys & Credentials
+Traceboard is **local-first / Bring Your Own Key (BYOK)** — you do not need to manually edit `.env` files to get started.
+
+1. Open Traceboard at `http://localhost:3000`.
+2. Click **Global Settings** (the gear icon in the top toolbar).
+3. Under **Providers**, add your LLM provider (e.g., **Google Gemini**, **OpenAI**, **Anthropic**, **OpenRouter**, or any OpenAI-compatible endpoint) and select a model.
+4. Under **API Keys**, enter your OSINT service keys:
+   - **Shodan API Key**
+   - **VirusTotal API Key**
+   - **IntelX API Key**
+   - **GitHub Token**
+   - **Telegram API ID**, **Telegram API Hash**, and **Telegram StringSession** (required for **Telegram Global Search**)
+5. Click **Save Settings**. Keys are stored locally in your browser's `localStorage` and forwarded securely in per-request headers to the local Node backend (server-side `.env` variables remain supported as an optional fallback).
+
+### Reddit WAF Blocks
+Reddit frequently blocks or rate-limits unauthenticated JSON/API requests with HTTP `403` / `429` WAF challenges, especially from shared IPs, VPNs, or headless server environments. Because of these aggressive upstream blocks, Traceboard includes **Bluesky** (open AT Protocol API) and **Twitter / X** (public Syndication API) nodes as reliable social-intelligence alternatives when Reddit endpoints refuse unauthenticated traffic.
+
+---
+
+## License
+
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. You are free to use, modify, and redistribute this software under the terms of the GPL-3.0 license; any distributed modifications must also be licensed under GPL-3.0 with source code made available. See the [LICENSE](./LICENSE) file for the complete license text.
