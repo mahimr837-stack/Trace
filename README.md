@@ -46,8 +46,9 @@ Traceboard connects specialized intelligence, forensics, and synthesis nodes on 
 - **Text Extractor**: Bulk entity extraction (emails, domains, IPs, URLs, phones, crypto wallets) with selective handle piping.
 - **URL Tracer**: Manual hop-by-hop HTTP redirect chain tracer with SSRF protection and tracking parameter extraction (`utm_*`, `fbclid`, `gclid`).
 - **Geo (Nominatim)**: Reverse geocoding and geospatial terrain context from coordinates.
+- **Probabilistic Geolocation (`GeoIntel` → `Overpass` → `Map`)**: Extracts structured JSON visual clues (`features`, `country_hint`) from imagery, pipes them into **Overpass** (`POST /api/geo/overpass`) with an interactive Leaflet bounding-box drawer to run spatial-intersection OpenStreetMap queries, renders multi-pin candidate locations on Leaflet, and provides one-click **Google Street View** links in every pin popup.
 - **Entity Mapper (Mermaid)**: Automatically traverses upstream nodes and generates a dark-mode Mermaid.js `graph TD` relationship map with SVG export.
-- **Report Export (PDF / JSON / MD)**: Compiles connected investigation vectors and optional **Case Metadata** attribution into an AI-synthesized Executive Summary dossier exportable as printable light-mode **PDF**, **Markdown (`.md`)**, or **JSON**.
+- **Report Export (PDF / JSON / MD) & Two-Axis Provenance**: Every intelligence node stamps a two-axis NATO-style provenance record (**Observation**: `RETRIEVED` / `FAILED` · **Confidence**: `HIGH` / `MEDIUM` / `LOW` · **Source** & timestamp) compiled alongside optional **Case Metadata** into an AI-synthesized Executive Summary dossier exportable as printable light-mode **PDF**, **Markdown (`.md`)**, or **JSON**.
 - **Visual & Media Forensics**: Deep image metadata sweep (EXIF, XMP, IPTC, ICC, Thumbnail), PimEyes facial search deep-link, Error Level Analysis (ELA), face detection, video frame extraction, acoustic Doppler analysis, and full canvas **Project Save / Load** (`.json`).
 
 ---
@@ -121,7 +122,10 @@ Traceboard is **local-first / Bring Your Own Key (BYOK)** — you do not need to
 
 1. Open Traceboard at `http://localhost:3000`.
 2. Click **Global Settings** (the gear icon in the top toolbar).
-3. Under **Providers**, add your LLM provider (e.g., **Google Gemini**, **OpenAI**, **Anthropic**, **OpenRouter**, or any OpenAI-compatible endpoint) and select a model.
+3. Under **Providers**, pick a provider from the grouped selector (Base URL and suggested models auto-fill automatically):
+   - **Uncensored & Abliterated (Suggested)**: **OpenRouter (Uncensored)** (`https://openrouter.ai/api/v1`, with suggested models `cognitivecomputations/dolphin-mistral-24b-venice-edition`, `sao10k/l3-lunaris-8b`, `nousresearch/hermes-4-405b`) and **Abliteration API** (`https://api.abliteration.ai/v1`, with `abliterated-model-large-v2` for text and `abliterated-model` for vision) — recommended for OSINT analysis without refusal filters.
+   - **Standard Providers**: **Google (Gemini)** (default), **OpenAI**, and **Anthropic**.
+   - **Local (Optional)**: **Local (Ollama / LM Studio)** (`http://localhost:11434/v1` default, no API key required; click **Fetch Local Models** to query `/api/local/status` → `http://localhost:11434/api/tags`). Best for PCs with dedicated GPUs.
 4. Under **API Keys**, enter your OSINT service keys:
    - **Shodan API Key**
    - **VirusTotal API Key**
@@ -129,6 +133,12 @@ Traceboard is **local-first / Bring Your Own Key (BYOK)** — you do not need to
    - **GitHub Token**
    - **Telegram API ID**, **Telegram API Hash**, and **Telegram StringSession** (required for **Telegram Global Search**)
 5. Click **Save Settings**. Keys are stored locally in your browser's `localStorage` and forwarded securely in per-request headers to the local Node backend (server-side `.env` variables remain supported as an optional fallback).
+
+### Local AI Not Detected (Ollama / LM Studio)
+If you select **Local (Ollama / LM Studio)** and see `"Local AI not detected. Make sure Ollama is running and allow CORS."`:
+1. Confirm Ollama (`ollama serve` on `http://localhost:11434`) or LM Studio's local server is running, and verify `GET /api/local/status` detects your models.
+2. Pull at least one model (e.g., `ollama pull llama3.2`) and click **Fetch Local Models** in **Global Settings**.
+3. If running across different origins/hosts, start Ollama with `OLLAMA_ORIGINS="*"` to allow CORS. Cloud providers remain the default if you do not have dedicated GPU hardware.
 
 ### Reddit WAF Blocks
 Reddit frequently blocks or rate-limits unauthenticated JSON/API requests with HTTP `403` / `429` WAF challenges, especially from shared IPs, VPNs, or headless server environments. Because of these aggressive upstream blocks, Traceboard includes **Bluesky** (open AT Protocol API) and **Twitter / X** (public Syndication API) nodes as reliable social-intelligence alternatives when Reddit endpoints refuse unauthenticated traffic.
