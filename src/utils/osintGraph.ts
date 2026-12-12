@@ -54,6 +54,7 @@ import type {
   MapperNodeData,
   CaseMetaNodeData,
   BikroyNodeData,
+  BdjobsNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -113,6 +114,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'mapperNode',
   'caseMetaNode',
   'bikroyNode',
+  'bdjobsNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -1062,6 +1064,27 @@ export function createOsintNode(params: {
         } satisfies BikroyNodeData,
       };
     }
+    case 'bdjobsNode': {
+      const count = existingNodes.filter(
+        (n) => n.type === 'bdjobsNode',
+      ).length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `bdjobs-${index}`,
+        type: 'bdjobsNode',
+        position: explicitPosition ?? { x: 1080, y: 740 + offset },
+        data: {
+          kind: 'bdjobs',
+          title: `BDJobs Intel ${index}`,
+          queryInput: '',
+          lastCheckedQuery: null,
+          hasSearched: false,
+          results: [],
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies BdjobsNodeData,
+      };
+    }
   }
 }
 
@@ -1151,6 +1174,8 @@ export const HANDLE_IDS = {
   CASE_META_OUT: 'case-meta-out',
   BIKROY_IN: 'bikroy-in',
   BIKROY_OUT: 'bikroy-out',
+  BDJOBS_IN: 'bdjobs-in',
+  BDJOBS_OUT: 'bdjobs-out',
 } as const;
 
 /**
@@ -1428,6 +1453,8 @@ export function isValidOsintConnection(
   const targetIsVtRep = targetNode.type === 'vtRepNode';
   const sourceIsBikroy = sourceNode.type === 'bikroyNode';
   const targetIsBikroy = targetNode.type === 'bikroyNode';
+  const sourceIsBdjobs = sourceNode.type === 'bdjobsNode';
+  const targetIsBdjobs = targetNode.type === 'bdjobsNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -3208,6 +3235,66 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromBikroyOut && toTargetPort;
+  }
+
+  // TextNode / IdentityNode / EmailNode / DomainNode / SearchNode -> BdjobsNode (BDJOBS_IN)
+  if (
+    (sourceIsText ||
+      sourceIsIdentity ||
+      sourceIsEmail ||
+      sourceIsDomain ||
+      sourceIsSearch) &&
+    targetIsBdjobs
+  ) {
+    const expectedOut = sourceIsText
+      ? HANDLE_IDS.TEXT_OUT
+      : sourceIsIdentity
+        ? HANDLE_IDS.IDENTITY_OUT
+        : sourceIsEmail
+          ? HANDLE_IDS.EMAIL_OUT
+          : sourceIsDomain
+            ? HANDLE_IDS.DOMAIN_OUT
+            : HANDLE_IDS.SEARCH_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toBdjobsIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.BDJOBS_IN;
+    return fromSourceOut && toBdjobsIn;
+  }
+
+  // BdjobsNode (BDJOBS_OUT) -> ChatNode / ResultNode / IdentityNode / DomainNode / EmailNode / WebNode
+  if (
+    sourceIsBdjobs &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsIdentity ||
+      targetIsDomain ||
+      targetIsEmail ||
+      targetIsWeb)
+  ) {
+    const fromBdjobsOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.BDJOBS_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromBdjobsOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsIdentity
+        ? HANDLE_IDS.IDENTITY_IN
+        : targetIsDomain
+          ? HANDLE_IDS.DOMAIN_IN
+          : targetIsEmail
+            ? HANDLE_IDS.EMAIL_IN
+            : HANDLE_IDS.WEB_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromBdjobsOut && toTargetPort;
   }
 
   // CaseMetaNode (CASE_META_OUT) -> ReportNode (REPORT_IN)

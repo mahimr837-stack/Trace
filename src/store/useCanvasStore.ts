@@ -73,6 +73,7 @@ import type {
   MapperNodeData,
   CaseMetaNodeData,
   BikroyNodeData,
+  BdjobsNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -304,6 +305,11 @@ import {
   runBackendBikroySearch,
   sanitizeBikroyQuery,
 } from '../utils/bikroyIntel';
+import {
+  buildBdjobsEmploymentPrompt,
+  runBackendBdjobsSearch,
+  sanitizeBdjobsQuery,
+} from '../utils/bdjobsIntel';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -674,6 +680,8 @@ interface CanvasState {
   analyzingVtHistoryIds: Record<string, boolean>;
   searchingBikroyIds: Record<string, boolean>;
   analyzingBikroySellerIds: Record<string, boolean>;
+  searchingBdjobsIds: Record<string, boolean>;
+  analyzingBdjobsEmploymentIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -764,6 +772,7 @@ interface CanvasState {
   addMapperNode: (position?: { x: number; y: number }) => void;
   addCaseMetaNode: (position?: { x: number; y: number }) => void;
   addBikroyNode: (position?: { x: number; y: number }) => void;
+  addBdjobsNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -851,6 +860,10 @@ interface CanvasState {
   updateBikroyNodeData: (
     nodeId: string,
     patch: Partial<BikroyNodeData>,
+  ) => void;
+  updateBdjobsNodeData: (
+    nodeId: string,
+    patch: Partial<BdjobsNodeData>,
   ) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
@@ -1041,6 +1054,12 @@ interface CanvasState {
   analyzeBikroySellerForNode: (
     bikroyNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runBdjobsSearchForNode: (
+    bdjobsNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeBdjobsEmploymentForNode: (
+    bdjobsNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -1136,6 +1155,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingVtHistoryIds: {},
   searchingBikroyIds: {},
   analyzingBikroySellerIds: {},
+  searchingBdjobsIds: {},
+  analyzingBdjobsEmploymentIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -2899,11 +2920,73 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    let pendingBdjobsPipeTargetId: string | null = null;
+    if (sourceNode && targetNode && targetNode.data.kind === 'bdjobs') {
+      let pipedQuery: string | null = null;
+
+      if (sourceNode.data.kind === 'email') {
+        pipedQuery =
+          (
+            sourceNode.data.lastResult?.email ||
+            sourceNode.data.emailInput
+          ).trim() || null;
+      } else if (sourceNode.data.kind === 'identity') {
+        pipedQuery =
+          (sourceNode.data.lastCheckedQuery || sourceNode.data.query).trim() ||
+          null;
+      } else if (sourceNode.data.kind === 'text') {
+        const selectedEmail =
+          sourceNode.data.selectedByCategory?.emails ||
+          sourceNode.data.extracted?.emails?.[0];
+        const selectedDomain =
+          sourceNode.data.selectedByCategory?.domains ||
+          sourceNode.data.extracted?.domains?.[0];
+        if (selectedEmail) {
+          pipedQuery = selectedEmail;
+        } else if (selectedDomain) {
+          pipedQuery = selectedDomain;
+        } else if (sourceNode.data.rawText.trim()) {
+          pipedQuery = sourceNode.data.rawText.trim().split(/\r?\n/)[0].slice(0, 80);
+        }
+      } else if (sourceNode.data.kind === 'domain') {
+        pipedQuery =
+          (
+            sourceNode.data.lastCheckedDomain ||
+            sourceNode.data.domainInput
+          ).trim() || null;
+      } else if (sourceNode.data.kind === 'search') {
+        pipedQuery =
+          (sourceNode.data.lastCheckedQuery || sourceNode.data.query).trim() ||
+          null;
+      }
+
+      if (pipedQuery) {
+        const finalQuery = pipedQuery;
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== targetNode.id || node.data.kind !== 'bdjobs') {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              queryInput: finalQuery,
+            } satisfies BdjobsNodeData,
+          };
+        });
+        pendingBdjobsPipeTargetId = targetNode.id;
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingBdjobsPipeTargetId) {
+      void get().runBdjobsSearchForNode(pendingBdjobsPipeTargetId);
+    }
 
     if (pendingBikroyPipeTargetId) {
       void get().runBikroySearchForNode(pendingBikroyPipeTargetId);
@@ -3208,6 +3291,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addBikroyNode: (position) => {
     get().deployNode('bikroyNode', position);
+  },
+
+  addBdjobsNode: (position) => {
+    get().deployNode('bdjobsNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -3996,6 +4083,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies BikroyNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateBdjobsNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'bdjobs') return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies BdjobsNodeData,
         };
       }),
     }));
@@ -7920,6 +8022,126 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingBikroySellerIds: {
           ...s.analyzingBikroySellerIds,
           [bikroyNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runBdjobsSearchForNode: async (bdjobsNodeId) => {
+    const bdjobsNode = get().nodes.find((n) => n.id === bdjobsNodeId);
+    if (!bdjobsNode || bdjobsNode.data.kind !== 'bdjobs') {
+      return { ok: false, error: 'BdjobsNode not found.' };
+    }
+
+    const sanitized = sanitizeBdjobsQuery(bdjobsNode.data.queryInput);
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      searchingBdjobsIds: {
+        ...s.searchingBdjobsIds,
+        [bdjobsNodeId]: true,
+      },
+    }));
+
+    try {
+      const results = await runBackendBdjobsSearch({ query: sanitized.query });
+      get().updateBdjobsNodeData(bdjobsNodeId, {
+        queryInput: sanitized.query,
+        lastCheckedQuery: sanitized.query,
+        hasSearched: true,
+        results,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error ? error.message : 'BDJobs search failed.',
+      };
+    } finally {
+      set((s) => ({
+        searchingBdjobsIds: {
+          ...s.searchingBdjobsIds,
+          [bdjobsNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeBdjobsEmploymentForNode: async (bdjobsNodeId) => {
+    const bdjobsNode = get().nodes.find((n) => n.id === bdjobsNodeId);
+    if (!bdjobsNode || bdjobsNode.data.kind !== 'bdjobs') {
+      return { ok: false, error: 'BdjobsNode not found.' };
+    }
+
+    if (bdjobsNode.data.results.length === 0) {
+      return {
+        ok: false,
+        error:
+          'Search BDJobs with active listings first before analyzing employment.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingBdjobsEmploymentIds: {
+        ...s.analyzingBdjobsEmploymentIds,
+        [bdjobsNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildBdjobsEmploymentPrompt({
+        query: bdjobsNode.data.lastCheckedQuery || bdjobsNode.data.queryInput,
+        listings: bdjobsNode.data.results,
+      });
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a regional OSINT analyst specializing in Bangladeshi corporate, recruitment, and employment intelligence. Analyze BDJobs search results strictly from the provided job titles, companies, locations, and deadlines.',
+        promptText,
+        images: [],
+      });
+
+      get().updateBdjobsNodeData(bdjobsNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze BDJobs employment listings.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingBdjobsEmploymentIds: {
+          ...s.analyzingBdjobsEmploymentIds,
+          [bdjobsNodeId]: false,
         },
       }));
     }

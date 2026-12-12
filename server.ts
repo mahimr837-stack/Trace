@@ -196,6 +196,12 @@ import {
   sanitizeBikroyQuery,
 } from './src/utils/bikroyIntel';
 import { runBikroySearch } from './src/utils/bikroyScraper';
+import {
+  BdjobsSearchError,
+  MAX_BDJOBS_RESULTS,
+  sanitizeBdjobsQuery,
+} from './src/utils/bdjobsIntel';
+import { runBdjobsSearch } from './src/utils/bdjobsScraper';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -3115,6 +3121,43 @@ export async function startServer() {
       const message =
         error instanceof Error ? error.message : 'Bikroy search failed.';
       console.error(`[api] POST /api/osint/bikroy-search failed: ${message}`);
+      res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Localized Bangladesh Employment OSINT — BDJobs Search endpoint
+  app.post('/api/osint/bdjobs-search', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { query?: unknown };
+    const sanitized = sanitizeBdjobsQuery(body.query);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_QUERY',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/bdjobs-search received (query=${sanitized.query.slice(0, 120)})`,
+    );
+
+    try {
+      const listings = await runBdjobsSearch({
+        query: sanitized.query,
+        limit: MAX_BDJOBS_RESULTS,
+        timeoutMs: 10_000,
+      });
+      console.log(
+        `[api] POST /api/osint/bdjobs-search succeeded (query=${sanitized.query.slice(0, 80)}, count=${listings.length})`,
+      );
+      res.json(listings);
+    } catch (error) {
+      const status = error instanceof BdjobsSearchError ? error.status : 500;
+      const code =
+        error instanceof BdjobsSearchError ? error.code : 'BDJOBS_SEARCH_FAILED';
+      const message =
+        error instanceof Error ? error.message : 'BDJobs search failed.';
+      console.error(`[api] POST /api/osint/bdjobs-search failed: ${message}`);
       res.status(status).json({ error: message, code });
     }
   });

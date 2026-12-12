@@ -60,6 +60,7 @@ import type {
   VtTargetType,
 } from '../utils/vtReputation';
 import type { BikroyListing } from '../utils/bikroyIntel';
+import type { BdjobsListing } from '../utils/bdjobsIntel';
 
 export interface OsintProject {
   id: string;
@@ -574,6 +575,17 @@ export interface BikroyNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface BdjobsNodeData {
+  kind: 'bdjobs';
+  title: string;
+  queryInput: string;
+  lastCheckedQuery?: string | null;
+  hasSearched?: boolean;
+  results: BdjobsListing[];
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -624,7 +636,8 @@ export type OsintNodeData =
   | VtRepNodeData
   | MapperNodeData
   | CaseMetaNodeData
-  | BikroyNodeData;
+  | BikroyNodeData
+  | BdjobsNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -677,7 +690,8 @@ export type DeployableOsintNodeType =
   | 'vtRepNode'
   | 'mapperNode'
   | 'caseMetaNode'
-  | 'bikroyNode';
+  | 'bikroyNode'
+  | 'bdjobsNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

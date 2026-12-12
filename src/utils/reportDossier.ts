@@ -746,6 +746,19 @@ function summarizeNodeForDossier(
         },
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 'bdjobs':
+      return {
+        ...base,
+        vector: 'Employment / BDJobs',
+        inputs: {
+          query: node.data.lastCheckedQuery || node.data.queryInput || null,
+        },
+        results: {
+          listingCount: node.data.results.length,
+          listings: node.data.results.slice(0, 10),
+        },
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
     default:
       return {
         ...base,

@@ -68,6 +68,7 @@ const DEFAULT_DIMENSIONS_BY_TYPE: Record<string, NodeDimensions> = {
   mapperNode: { width: 440, height: 520 },
   caseMetaNode: { width: 340, height: 380 },
   bikroyNode: { width: 350, height: 480 },
+  bdjobsNode: { width: 350, height: 480 },
 };
 
 const FALLBACK_NODE_DIMENSIONS: NodeDimensions = {
