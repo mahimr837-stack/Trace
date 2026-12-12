@@ -2,7 +2,11 @@ import { useState, type FormEvent } from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
 import { ExternalLink, FileScan, Loader2, Sparkles } from 'lucide-react';
 import type { DocMetaNodeData } from '../../types/osint';
-import { formatDocDate, formatFileSize } from '../../utils/docMeta';
+import {
+  formatDocDate,
+  formatFileSize,
+  MAX_DOC_OCR_PREVIEW_CHARS,
+} from '../../utils/docMeta';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
 
@@ -35,6 +39,11 @@ export function DocMetaNode({
         )
         .join(' / ') || 'Unknown'
     : null;
+
+  const xmpEntries = result?.xmpMetadata
+    ? Object.entries(result.xmpMetadata)
+    : [];
+  const hasOcrText = Boolean(result?.ocrText && result.ocrText.trim());
 
   const handleExtract = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -123,7 +132,7 @@ export function DocMetaNode({
             {isExtracting ? (
               <>
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-300" />
-                <span>Extracting Metadata...</span>
+                <span>Extracting Metadata &amp; OCR...</span>
               </>
             ) : (
               <>
@@ -143,9 +152,18 @@ export function DocMetaNode({
           </div>
         )}
 
-        {/* Key-Value Metadata Grid */}
+        {/* Key-Value Metadata Grid & Scanned OCR Fallback */}
         {result && (
           <div className="space-y-2">
+            {result.isScanned && (
+              <div
+                data-testid={`doc-meta-scanned-badge-${id}`}
+                className="flex items-center justify-center rounded-md border border-yellow-700/80 bg-yellow-950/50 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-yellow-300"
+              >
+                SCANNED DOCUMENT (OCR APPLIED)
+              </div>
+            )}
+
             <div
               data-testid={`doc-meta-grid-${id}`}
               className="divide-y divide-gray-800 rounded-md border border-gray-800 bg-gray-950 text-[11px]"
@@ -191,6 +209,54 @@ export function DocMetaNode({
               </div>
             </div>
 
+            {/* Extracted XMP Metadata Block (if present) */}
+            {xmpEntries.length > 0 && (
+              <div
+                data-testid={`doc-meta-xmp-${id}`}
+                className="space-y-1 rounded-md border border-gray-800 bg-gray-950 p-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-medium uppercase tracking-wide text-gray-400">
+                    XMP Metadata ({xmpEntries.length})
+                  </span>
+                </div>
+                <div className="nodrag nowheel max-h-24 space-y-1 overflow-y-auto text-[10px]">
+                  {xmpEntries.slice(0, 12).map(([key, val]) => (
+                    <div
+                      key={key}
+                      className="grid grid-cols-[96px_1fr] items-baseline gap-1.5"
+                    >
+                      <span className="truncate text-gray-500">{key}</span>
+                      <span className="min-w-0 break-words font-mono text-gray-300">
+                        {val}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Extracted OCR Text Box (first 2000 characters) */}
+            {hasOcrText && (
+              <div
+                data-testid={`doc-meta-ocr-box-${id}`}
+                className="space-y-1 rounded-md border border-gray-800 bg-gray-950 p-2"
+              >
+                <div className="flex items-center justify-between text-[10px] text-gray-400">
+                  <span className="font-medium uppercase tracking-wide text-gray-300">
+                    Extracted OCR Text
+                  </span>
+                  <span className="font-mono text-gray-500">
+                    {Math.min(result.ocrText.length, MAX_DOC_OCR_PREVIEW_CHARS)}{' '}
+                    chars
+                  </span>
+                </div>
+                <pre className="nodrag nowheel max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded border border-gray-800/80 bg-gray-900/70 p-2 font-mono text-[11px] leading-relaxed text-gray-200">
+                  {result.ocrText.slice(0, MAX_DOC_OCR_PREVIEW_CHARS)}
+                </pre>
+              </div>
+            )}
+
             {/* File summary & original document link */}
             <div className="flex items-center justify-between gap-2 rounded-md border border-gray-800 bg-gray-950 px-2.5 py-1.5 text-[10px] text-gray-400">
               <span className="truncate font-mono">
@@ -213,7 +279,7 @@ export function DocMetaNode({
           </div>
         )}
 
-        {/* LLM Synthesis: OPSEC Failure Analysis */}
+        {/* LLM Synthesis: OPSEC & Document Contents Analysis */}
         {result && (
           <div className="space-y-2 border-t border-gray-800 pt-2.5">
             <button
@@ -252,7 +318,7 @@ export function DocMetaNode({
               >
                 <div className="flex items-center justify-between text-[10px] text-gray-400">
                   <span className="font-medium uppercase tracking-wide text-gray-300">
-                    OPSEC Analysis
+                    Document &amp; OPSEC Analysis
                   </span>
                   {data.aiModelUsed && (
                     <span className="truncate pl-2 font-mono text-gray-500">

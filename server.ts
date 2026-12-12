@@ -2717,7 +2717,7 @@ export async function startServer() {
         timeoutMs: 15_000,
       });
       console.log(
-        `[api] POST /api/osint/doc-meta succeeded (bytes=${metadata.fileSizeBytes}, pages=${metadata.pageCount ?? 'n/a'}, author=${metadata.author ?? 'n/a'})`,
+        `[api] POST /api/osint/doc-meta succeeded (bytes=${metadata.fileSizeBytes}, pages=${metadata.pageCount ?? 'n/a'}, author=${metadata.author ?? 'n/a'}, isScanned=${metadata.isScanned}, ocrChars=${metadata.ocrText.length}, xmpTags=${Object.keys(metadata.xmpMetadata ?? {}).length})`,
       );
       res.json(metadata);
     } catch (error) {

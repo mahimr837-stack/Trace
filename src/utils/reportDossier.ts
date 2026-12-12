@@ -550,6 +550,13 @@ function summarizeNodeForDossier(
               creationDate: node.data.lastResult.creationDate,
               modDate: node.data.lastResult.modDate,
               title: node.data.lastResult.title,
+              isScanned: node.data.lastResult.isScanned,
+              ...(node.data.lastResult.ocrText
+                ? { ocrTextPreview: node.data.lastResult.ocrText.slice(0, 600) }
+                : {}),
+              ...(node.data.lastResult.xmpMetadata
+                ? { xmpMetadata: node.data.lastResult.xmpMetadata }
+                : {}),
             }
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,

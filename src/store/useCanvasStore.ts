@@ -7001,7 +7001,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
           ? globalSettings.providerType
           : undefined,
         systemPrompt:
-          'You are an OSINT document forensics and OPSEC analyst. Examine PDF/document metadata objectively to surface author identity leaks, software/environment fingerprints, and creation/modification timeline anomalies.',
+          'You are an OSINT document forensics and OPSEC analyst. Examine PDF/XMP metadata and any extracted OCR text objectively to surface author/software leaks, timeline anomalies, and structured entities (names, dates, ID/NID/license numbers) visible in scanned documents.',
         promptText,
         images: [],
       });

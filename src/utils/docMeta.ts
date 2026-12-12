@@ -12,15 +12,19 @@ export interface DocMetaResult {
   subject: string | null;
   rawCreationDate?: string | null;
   rawModDate?: string | null;
+  isScanned: boolean;
+  ocrText: string;
+  xmpMetadata?: Record<string, string>;
 }
 
 export const DOC_META_ENDPOINT = '/api/osint/doc-meta';
 export const MAX_DOC_META_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_DOC_OCR_PREVIEW_CHARS = 2000;
 export const DOC_META_USER_AGENT =
   'Mozilla/5.0 (compatible; Traceboard-OSINT/1.0)';
 
 export const DOC_OPSEC_ANALYSIS_PROMPT =
-  "Based on this document's metadata, analyze the OPSEC failures of the creator. Does the author field reveal a real name or internal username? Does the software/creator field indicate an outdated or specific internal corporate environment? Does the creation date align with the suspected timeline of the document?";
+  "Based on this document's metadata and OCR text, analyze the OPSEC failures and the document's contents. If it is a scanned NID or license, extract the names, dates, and ID numbers visible in the text.";
 
 export class DocMetaError extends Error {
   status: number;
@@ -248,10 +252,18 @@ export function mapPdfInfoToDocMeta(params: {
   pageCount?: number | null;
   info?: Record<string, unknown> | null;
   parsedDates?: { CreationDate?: Date | null; ModDate?: Date | null } | null;
+  xmpMetadata?: Record<string, string> | null;
+  isScanned?: boolean;
+  ocrText?: string | null;
 }): DocMetaResult {
   const info = params.info ?? {};
-  const rawCreationDate = cleanMetaField(info.CreationDate);
-  const rawModDate = cleanMetaField(info.ModDate);
+  const xmp = params.xmpMetadata ?? {};
+  const rawCreationDate =
+    cleanMetaField(info.CreationDate) ??
+    cleanMetaField(xmp.CreateDate) ??
+    cleanMetaField(xmp.MetadataDate);
+  const rawModDate =
+    cleanMetaField(info.ModDate) ?? cleanMetaField(xmp.ModifyDate);
 
   const creationDate =
     parsePdfDateString(params.parsedDates?.CreationDate) ??
@@ -259,6 +271,25 @@ export function mapPdfInfoToDocMeta(params: {
   const modDate =
     parsePdfDateString(params.parsedDates?.ModDate) ??
     parsePdfDateString(rawModDate);
+
+  const author =
+    cleanMetaField(info.Author) ??
+    cleanMetaField(xmp.creator) ??
+    cleanMetaField(xmp.Author);
+  const creator =
+    cleanMetaField(info.Creator) ??
+    cleanMetaField(xmp.CreatorTool) ??
+    cleanMetaField(xmp.Creator);
+  const producer =
+    cleanMetaField(info.Producer) ?? cleanMetaField(xmp.Producer);
+  const title =
+    cleanMetaField(info.Title) ??
+    cleanMetaField(xmp.title) ??
+    cleanMetaField(xmp.Title);
+  const subject =
+    cleanMetaField(info.Subject) ??
+    cleanMetaField(xmp.description) ??
+    cleanMetaField(xmp.Subject);
 
   return {
     url: params.url,
@@ -268,15 +299,18 @@ export function mapPdfInfoToDocMeta(params: {
       typeof params.pageCount === 'number' && Number.isFinite(params.pageCount)
         ? params.pageCount
         : null,
-    author: cleanMetaField(info.Author),
-    creator: cleanMetaField(info.Creator),
-    producer: cleanMetaField(info.Producer),
+    author,
+    creator,
+    producer,
     creationDate,
     modDate,
-    title: cleanMetaField(info.Title),
-    subject: cleanMetaField(info.Subject),
+    title,
+    subject,
     rawCreationDate,
     rawModDate,
+    isScanned: Boolean(params.isScanned),
+    ocrText: typeof params.ocrText === 'string' ? params.ocrText.trim() : '',
+    ...(Object.keys(xmp).length > 0 ? { xmpMetadata: xmp } : {}),
   };
 }
 
@@ -308,6 +342,7 @@ export function buildDocOpsecPrompt(result: DocMetaResult): string {
     `- File Name: ${result.fileName ?? 'Unknown'}`,
     `- File Size: ${formatFileSize(result.fileSizeBytes)}`,
     `- Pages: ${result.pageCount ?? 'Unknown'}`,
+    `- Scanned Document (OCR Applied): ${result.isScanned ? 'Yes' : 'No'}`,
     `- Title: ${result.title ?? 'None'}`,
     `- Subject: ${result.subject ?? 'None'}`,
     `- Author: ${result.author ?? 'Not present'}`,
@@ -317,6 +352,22 @@ export function buildDocOpsecPrompt(result: DocMetaResult): string {
     `- Created Date: ${formatDocDate(result.creationDate)}${result.rawCreationDate ? ` (raw: ${result.rawCreationDate})` : ''}`,
     `- Modified Date: ${formatDocDate(result.modDate)}${result.rawModDate ? ` (raw: ${result.rawModDate})` : ''}`,
   ];
+
+  const xmpEntries = Object.entries(result.xmpMetadata ?? {});
+  if (xmpEntries.length > 0) {
+    lines.push('', 'Extracted XMP Metadata Tags:');
+    for (const [key, val] of xmpEntries.slice(0, 20)) {
+      lines.push(`- ${key}: ${val}`);
+    }
+  }
+
+  if (result.ocrText && result.ocrText.trim()) {
+    lines.push(
+      '',
+      'Extracted OCR Text (First Page):',
+      result.ocrText.trim().slice(0, MAX_DOC_OCR_PREVIEW_CHARS),
+    );
+  }
 
   return lines.join('\n');
 }

@@ -266,6 +266,66 @@ describe('extractPdfMetadataFromBuffer & downloadAndExtractDocMeta', () => {
       url: 'https://example.com/briefing.pdf',
     });
     assert.equal(res.author, 'jsmith-admin');
+    assert.equal(res.isScanned, false);
+    assert.equal(res.ocrText, '');
+  });
+
+  it('triggers pdfjs-dist page render + OCR fallback when pdf-parse returns empty text and empty metadata, and extracts XMP blocks via exifreader', async () => {
+    const xmpPacket =
+      '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:pdf="http://ns.adobe.com/pdf/1.3/" xmlns:dc="http://purl.org/dc/elements/1.1/"><xmp:CreatorTool>Canon ScanGear MF 4.2</xmp:CreatorTool><pdf:Producer>Adobe Acrobat Scan 24.0</pdf:Producer><dc:creator><rdf:Seq><rdf:li>operator_dhaka_03</rdf:li></rdf:Seq></dc:creator></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>';
+
+    const scannedObjects: string[] = [
+      '1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Metadata 4 0 R >>\nendobj\n',
+      '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 180] >>\nendobj\n',
+      `4 0 obj\n<< /Type /Metadata /Subtype /XML /Length ${Buffer.byteLength(xmpPacket, 'utf8')} >>\nstream\n${xmpPacket}\nendstream\nendobj\n`,
+    ];
+
+    let body = '%PDF-1.4\n';
+    const offsets: number[] = [0];
+    for (const obj of scannedObjects) {
+      offsets.push(Buffer.byteLength(body, 'utf8'));
+      body += obj;
+    }
+    const xrefOffset = Buffer.byteLength(body, 'utf8');
+    body += `xref\n0 ${scannedObjects.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= scannedObjects.length; i++) {
+      body += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+    }
+    body += `trailer\n<< /Size ${scannedObjects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+    const scannedPdfBuffer = Buffer.from(body, 'utf8');
+
+    let capturedRenderedPngHeader = '';
+    const scannedResult = await extractPdfMetadataFromBuffer(scannedPdfBuffer, {
+      url: 'https://example.com/scanned-nid.pdf',
+      ocrRunner: async (imageBuffer) => {
+        capturedRenderedPngHeader = imageBuffer.subarray(0, 8).toString('hex');
+        return 'NATIONAL ID CARD\nName: Tanvir Ahmed\nDate of Birth: 14 Aug 1993\nID NO: 1993269123456';
+      },
+    });
+
+    // Verify pdfjs-dist rendered page 1 to a genuine PNG image buffer
+    assert.equal(capturedRenderedPngHeader, '89504e470d0a1a0a');
+    assert.equal(scannedResult.isScanned, true);
+    assert.ok(scannedResult.ocrText.includes('ID NO: 1993269123456'));
+
+    // Verify exifreader extracted the XMP metadata block and backfilled fields
+    assert.equal(scannedResult.creator, 'Canon ScanGear MF 4.2');
+    assert.equal(scannedResult.producer, 'Adobe Acrobat Scan 24.0');
+    assert.equal(scannedResult.author, 'operator_dhaka_03');
+    assert.equal(
+      scannedResult.xmpMetadata?.CreatorTool,
+      'Canon ScanGear MF 4.2',
+    );
+
+    // Verify Step 3 LLM prompt includes both the new prompt and extracted OCR text
+    const scannedPrompt = buildDocOpsecPrompt(scannedResult);
+    assert.ok(scannedPrompt.includes(DOC_OPSEC_ANALYSIS_PROMPT));
+    assert.ok(
+      scannedPrompt.includes('If it is a scanned NID or license'),
+    );
+    assert.ok(scannedPrompt.includes('ID NO: 1993269123456'));
+    assert.ok(scannedPrompt.includes('Canon ScanGear MF 4.2'));
   });
 });
 
