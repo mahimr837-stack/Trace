@@ -4,6 +4,7 @@ import { ExternalLink, Loader2, Route, Sparkles } from 'lucide-react';
 import type { UrlTraceNodeData } from '../../types/osint';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
+import { IntelProvenanceBadge } from './IntelProvenanceBadge';
 
 function statusCodeClass(status: number): string {
   if (status >= 300 && status < 400) {
@@ -140,6 +141,8 @@ export function UrlTraceNode({
             )}
           </button>
         </form>
+
+        <IntelProvenanceBadge metadata={data.metadata} />
 
         {traceError && (
           <div

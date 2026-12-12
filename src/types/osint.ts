@@ -63,10 +63,13 @@ import type { BikroyListing } from '../utils/bikroyIntel';
 import type { BdjobsListing } from '../utils/bdjobsIntel';
 import type { TelegramGlobalResultItem } from '../utils/telegramGlobalIntel';
 
-export type IntelConfidence = 'CONFIRMED' | 'SIGNAL' | 'UNVERIFIED';
+export type IntelObservation = 'RETRIEVED' | 'FAILED';
+export type IntelConfidence = 'HIGH' | 'MEDIUM' | 'LOW';
 
 export interface IntelMetadata {
-  timestamp: string;
+  collectionTime: string;
+  sourceTime?: string;
+  observation: IntelObservation;
   confidence: IntelConfidence;
   source: string;
 }

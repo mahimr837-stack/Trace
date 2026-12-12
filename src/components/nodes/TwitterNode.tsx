@@ -13,6 +13,7 @@ import type { TwitterNodeData } from '../../types/osint';
 import { formatTwitterCount } from '../../utils/twitterIntel';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
+import { IntelProvenanceBadge } from './IntelProvenanceBadge';
 
 export function TwitterNode({
   id,
@@ -135,6 +136,8 @@ export function TwitterNode({
             )}
           </button>
         </form>
+
+        <IntelProvenanceBadge metadata={data.metadata} />
 
         {fetchError && (
           <div

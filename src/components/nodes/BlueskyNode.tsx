@@ -10,6 +10,7 @@ import {
 import type { BlueskyNodeData } from '../../types/osint';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
+import { IntelProvenanceBadge } from './IntelProvenanceBadge';
 
 function formatCount(value: number): string {
   if (Math.abs(value) >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
@@ -139,6 +140,8 @@ export function BlueskyNode({ id, data, selected }: NodeProps<BlueskyNodeData>) 
             )}
           </button>
         </form>
+
+        <IntelProvenanceBadge metadata={data.metadata} />
 
         {lookupError && (
           <div

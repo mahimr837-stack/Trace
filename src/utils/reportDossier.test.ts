@@ -631,7 +631,7 @@ describe('ReportNode graph validation (REPORT_IN)', () => {
     assert.equal(md.includes('[BD Leak Channel #6]'), false);
   });
 
-  it('stamps and renders IntelMetadata provenance ([CONFIRMED] vs [SIGNAL]) in Markdown and LLM Executive Summary prompt', () => {
+  it('stamps and renders two-axis IntelMetadata provenance (Observation + Confidence) in Markdown and LLM Executive Summary prompt', () => {
     const reportNode = createOsintNode({
       nodeType: 'reportNode',
       index: 1,
@@ -656,8 +656,9 @@ describe('ReportNode graph validation (REPORT_IN)', () => {
         },
         subdomains: [],
         metadata: {
-          timestamp: '2026-12-12T10:00:00Z',
-          confidence: 'CONFIRMED',
+          collectionTime: '2026-12-12T10:00:00Z',
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'DNS Resolver',
         },
       },
@@ -683,9 +684,29 @@ describe('ReportNode graph validation (REPORT_IN)', () => {
           },
         ],
         metadata: {
-          timestamp: '2026-12-12T10:05:00Z',
-          confidence: 'SIGNAL',
+          collectionTime: '2026-12-12T10:05:00Z',
+          observation: 'RETRIEVED',
+          confidence: 'MEDIUM',
           source: 'Bikroy Scraper',
+        },
+      },
+    };
+
+    const socialNode: OsintNode = {
+      id: 'social-12',
+      type: 'socialNode',
+      position: { x: 0, y: 400 },
+      data: {
+        kind: 'social',
+        title: 'Reddit Intel',
+        usernameInput: 'target_handle',
+        lastResult: null,
+        metadata: {
+          collectionTime: '2026-12-12T10:06:00Z',
+          sourceTime: '2026-12-10T08:00:00Z',
+          observation: 'RETRIEVED',
+          confidence: 'LOW',
+          source: 'Reddit Public Profile',
         },
       },
     };
@@ -693,7 +714,7 @@ describe('ReportNode graph validation (REPORT_IN)', () => {
     const dossier = compileReportDossier({
       reportNodeId: reportNode.id,
       reportTitle: 'Provenance Audit Brief',
-      nodes: [reportNode, domainNode, bikroyNode],
+      nodes: [reportNode, domainNode, bikroyNode, socialNode],
       edges: [
         {
           id: 'e-dom',
@@ -709,33 +730,56 @@ describe('ReportNode graph validation (REPORT_IN)', () => {
           sourceHandle: HANDLE_IDS.BIKROY_OUT,
           targetHandle: HANDLE_IDS.REPORT_IN,
         },
+        {
+          id: 'e-soc',
+          source: socialNode.id,
+          target: reportNode.id,
+          sourceHandle: HANDLE_IDS.SOCIAL_OUT,
+          targetHandle: HANDLE_IDS.REPORT_IN,
+        },
       ],
       generatedAt: '2026-12-12T10:10:00.000Z',
     });
 
     const domSection = dossier.sources.find((s) => s.nodeId === 'domain-10');
     assert.deepEqual(domSection?.metadata, {
-      timestamp: '2026-12-12T10:00:00Z',
-      confidence: 'CONFIRMED',
+      collectionTime: '2026-12-12T10:00:00Z',
+      observation: 'RETRIEVED',
+      confidence: 'HIGH',
       source: 'DNS Resolver',
     });
 
     const bikSection = dossier.sources.find((s) => s.nodeId === 'bikroy-11');
     assert.deepEqual(bikSection?.metadata, {
-      timestamp: '2026-12-12T10:05:00Z',
-      confidence: 'SIGNAL',
+      collectionTime: '2026-12-12T10:05:00Z',
+      observation: 'RETRIEVED',
+      confidence: 'MEDIUM',
       source: 'Bikroy Scraper',
+    });
+
+    const socSection = dossier.sources.find((s) => s.nodeId === 'social-12');
+    assert.deepEqual(socSection?.metadata, {
+      collectionTime: '2026-12-12T10:06:00Z',
+      sourceTime: '2026-12-10T08:00:00Z',
+      observation: 'RETRIEVED',
+      confidence: 'LOW',
+      source: 'Reddit Public Profile',
     });
 
     const md = renderDossierMarkdown(dossier);
     assert.ok(
       md.includes(
-        '**Confidence:** [CONFIRMED] | **Source:** DNS Resolver | **Time:** 2026-12-12T10:00:00Z',
+        '**Observation:** [RETRIEVED] | **Confidence:** [HIGH] | **Source:** DNS Resolver | **Collected:** 2026-12-12T10:00:00Z',
       ),
     );
     assert.ok(
       md.includes(
-        '**Confidence:** [SIGNAL] | **Source:** Bikroy Scraper | **Time:** 2026-12-12T10:05:00Z',
+        '**Observation:** [RETRIEVED] | **Confidence:** [MEDIUM] | **Source:** Bikroy Scraper | **Collected:** 2026-12-12T10:05:00Z',
+      ),
+    );
+    assert.ok(
+      md.includes(
+        '**Observation:** [RETRIEVED] | **Confidence:** [LOW] | **Source:** Reddit Public Profile | **Collected:** 2026-12-12T10:06:00Z | **Source Time:** 2026-12-10T08:00:00Z',
       ),
     );
 
@@ -743,10 +787,12 @@ describe('ReportNode graph validation (REPORT_IN)', () => {
     assert.ok(prompt.includes(REPORT_PROVENANCE_INSTRUCTION));
     assert.ok(
       prompt.includes(
-        'When writing the executive summary, you MUST distinguish between CONFIRMED facts (deterministic data like IPs, DNS, WHOIS) and SIGNAL/UNVERIFIED data (social media matches, scraped listings). Do not state an unverified signal as a fact.',
+        'Treat this data as a collection of observations. Distinguish between HIGH confidence findings (technical infrastructure) and LOW/MEDIUM confidence findings (social media matches). Never state an unverified inference as a fact.',
       ),
     );
-    assert.ok(prompt.includes('"confidence": "CONFIRMED"'));
-    assert.ok(prompt.includes('"confidence": "SIGNAL"'));
+    assert.ok(prompt.includes('"observation": "RETRIEVED"'));
+    assert.ok(prompt.includes('"confidence": "HIGH"'));
+    assert.ok(prompt.includes('"confidence": "MEDIUM"'));
+    assert.ok(prompt.includes('"confidence": "LOW"'));
   });
 });

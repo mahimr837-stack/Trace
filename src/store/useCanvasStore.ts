@@ -5077,8 +5077,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'SIGNAL',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'LOW',
           source: 'Cross-Platform Username Enumeration',
         },
       });
@@ -5212,8 +5213,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'DNS Resolver & crt.sh',
         },
       });
@@ -5351,8 +5353,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'MEDIUM',
           source: 'XposedOrNot Breach Registry',
         },
       });
@@ -5470,8 +5473,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source:
             network === 'btc' ? 'Bitcoin Mempool Explorer' : 'Ethereum RPC / Blockscout',
         },
@@ -5594,8 +5598,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'HTTP Headers & Stack Probe',
         },
       });
@@ -5715,8 +5720,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'RDAP & IP-API',
         },
       });
@@ -5841,8 +5847,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'libphonenumber Registry',
         },
       });
@@ -5969,8 +5976,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'SIGNAL',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'MEDIUM',
           source: 'GitHub Code Search',
         },
       });
@@ -6094,8 +6102,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'OpenStreetMap Nominatim',
         },
       });
@@ -6483,8 +6492,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'SIGNAL',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'LOW',
           source: 'Reddit Public Profile',
         },
       });
@@ -6601,8 +6611,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'SIGNAL',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'LOW',
           source: 'Bluesky AT Protocol',
         },
       });
@@ -6722,8 +6733,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         hasSearched: true,
         results,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'SIGNAL',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'LOW',
           source: 'DuckDuckGo Web Search',
         },
       });
@@ -6765,8 +6777,12 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          ...(result.lastChangedDate || result.creationDate
+            ? { sourceTime: (result.lastChangedDate || result.creationDate)! }
+            : {}),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'RDAP Registry',
         },
       });
@@ -6891,8 +6907,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'AlienVault OTX',
         },
       });
@@ -7013,8 +7030,12 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: result.isScanned ? 'SIGNAL' : 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          ...(result.modDate || result.creationDate
+            ? { sourceTime: (result.modDate || result.creationDate)! }
+            : {}),
+          observation: 'RETRIEVED',
+          confidence: 'MEDIUM',
           source: result.isScanned
             ? 'PDF OCR & XMP Parser'
             : 'PDF Metadata & XMP Parser',
@@ -7136,8 +7157,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'LOW',
           source: 'HTTP Redirect Tracer',
         },
       });
@@ -7257,8 +7279,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'SIGNAL',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'MEDIUM',
           source: 'psbdmp Pastebin Search',
         },
       });
@@ -7376,8 +7399,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         domainInput: result.domain,
         lastResult: result,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'Favicon MurmurHash3 / MD5',
         },
       });
@@ -7429,8 +7453,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'DNS CNAME & HTTP Fingerprint',
         },
       });
@@ -7552,8 +7577,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'NIST NVD API',
         },
       });
@@ -7677,8 +7703,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'AWS S3 HTTP Probe',
         },
       });
@@ -7801,8 +7828,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'SIGNAL',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'LOW',
           source: 'X/Twitter Syndication API',
         },
       });
@@ -7929,8 +7957,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          ...(result.dateAdded ? { sourceTime: result.dateAdded } : {}),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'abuse.ch URLhaus',
         },
       });
@@ -8057,8 +8087,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'VirusTotal v3',
         },
       });
@@ -8181,8 +8212,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'SIGNAL',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'MEDIUM',
           source: 'Bikroy Scraper',
         },
       });
@@ -8306,8 +8338,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'SIGNAL',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'MEDIUM',
           source: 'BDJobs Scraper',
         },
       });
@@ -8433,8 +8466,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'SIGNAL',
+          collectionTime: new Date().toISOString(),
+          ...(results[0]?.date ? { sourceTime: results[0].date } : {}),
+          observation: 'RETRIEVED',
+          confidence: 'MEDIUM',
           source: 'Telegram MTProto Global Search',
         },
       });
@@ -8571,8 +8606,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         aiAnalysis: null,
         aiModelUsed: null,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'DNS MX/SPF/DMARC & SMTP Headers',
         },
       });
@@ -8935,8 +8971,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         total: response.total,
         results: response.results,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'Shodan API',
         },
       });
@@ -8997,8 +9034,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         hasQueried: true,
         reconResult,
         metadata: {
-          timestamp: new Date().toISOString(),
-          confidence: 'CONFIRMED',
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'HIGH',
           source: 'Wayback Machine CDX',
         },
         snapshots: reconResult.urls.map((u) => ({

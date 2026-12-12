@@ -13,6 +13,7 @@ import {
 import type { BdjobsNodeData } from '../../types/osint';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
+import { IntelProvenanceBadge } from './IntelProvenanceBadge';
 
 export function BdjobsNode({ id, data, selected }: NodeProps<BdjobsNodeData>) {
   const updateBdjobsNodeData = useCanvasStore((s) => s.updateBdjobsNodeData);
@@ -127,6 +128,8 @@ export function BdjobsNode({ id, data, selected }: NodeProps<BdjobsNodeData>) {
             )}
           </button>
         </form>
+
+        <IntelProvenanceBadge metadata={data.metadata} />
 
         {searchError && (
           <div

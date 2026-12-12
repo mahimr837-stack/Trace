@@ -38,7 +38,7 @@ export interface CompiledDossierJson {
 }
 
 export const REPORT_PROVENANCE_INSTRUCTION =
-  'When writing the executive summary, you MUST distinguish between CONFIRMED facts (deterministic data like IPs, DNS, WHOIS) and SIGNAL/UNVERIFIED data (social media matches, scraped listings). Do not state an unverified signal as a fact.';
+  'Treat this data as a collection of observations. Distinguish between HIGH confidence findings (technical infrastructure) and LOW/MEDIUM confidence findings (social media matches). Never state an unverified inference as a fact.';
 
 export const REPORT_EXECUTIVE_SUMMARY_PROMPT =
   `You are an intelligence analyst. Review the following OSINT data collected across multiple vectors (network, identity, geolocation, etc.). Write a concise Executive Summary highlighting the key findings, potential vulnerabilities, and the likely nature of the target. Then, outline the next logical investigative steps. ${REPORT_PROVENANCE_INSTRUCTION}`;
@@ -967,8 +967,11 @@ export function renderDossierMarkdown(dossier: CompiledDossierJson): string {
   for (const src of dossier.sources) {
     lines.push(`### ${src.title} (${src.vector})`);
     if (src.metadata) {
+      const sourceTimePart = src.metadata.sourceTime
+        ? ` | **Source Time:** ${src.metadata.sourceTime}`
+        : '';
       lines.push(
-        `**Confidence:** [${src.metadata.confidence}] | **Source:** ${src.metadata.source} | **Time:** ${src.metadata.timestamp}`,
+        `**Observation:** [${src.metadata.observation}] | **Confidence:** [${src.metadata.confidence}] | **Source:** ${src.metadata.source} | **Collected:** ${src.metadata.collectionTime}${sourceTimePart}`,
       );
     }
     lines.push('');

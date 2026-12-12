@@ -9,6 +9,7 @@ import {
 } from '../../utils/docMeta';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
+import { IntelProvenanceBadge } from './IntelProvenanceBadge';
 
 export function DocMetaNode({
   id,
@@ -142,6 +143,8 @@ export function DocMetaNode({
             )}
           </button>
         </form>
+
+        <IntelProvenanceBadge metadata={data.metadata} />
 
         {extractError && (
           <div
