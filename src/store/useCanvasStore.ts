@@ -74,6 +74,7 @@ import type {
   CaseMetaNodeData,
   BikroyNodeData,
   BdjobsNodeData,
+  TelegramGlobalNodeData,
   OsintProject,
 } from '../types/osint';
 import {
@@ -310,6 +311,12 @@ import {
   runBackendBdjobsSearch,
   sanitizeBdjobsQuery,
 } from '../utils/bdjobsIntel';
+import {
+  buildTelegramLeakAnalysisPrompt,
+  readTelegramCredentialsFromStorage,
+  runBackendTelegramGlobalSearch,
+  sanitizeTelegramGlobalQuery,
+} from '../utils/telegramGlobalIntel';
 
 const PORT_AERIAL_URL = '/src/assets/images/osint_port_aerial_1794763184788.jpg';
 const STREET_SIGNAGE_URL = '/src/assets/images/osint_street_signage_1794763185376.jpg';
@@ -682,6 +689,8 @@ interface CanvasState {
   analyzingBikroySellerIds: Record<string, boolean>;
   searchingBdjobsIds: Record<string, boolean>;
   analyzingBdjobsEmploymentIds: Record<string, boolean>;
+  searchingTelegramGlobalIds: Record<string, boolean>;
+  analyzingTelegramLeaksIds: Record<string, boolean>;
   chatNodeErrors: Record<string, string | null>;
   generatingDorkIds: Record<string, boolean>;
   extractingGeoIntelIds: Record<string, boolean>;
@@ -773,6 +782,7 @@ interface CanvasState {
   addCaseMetaNode: (position?: { x: number; y: number }) => void;
   addBikroyNode: (position?: { x: number; y: number }) => void;
   addBdjobsNode: (position?: { x: number; y: number }) => void;
+  addTelegramGlobalNode: (position?: { x: number; y: number }) => void;
   updateImageNodeTitle: (nodeId: string, title: string) => void;
   updateImageNodeImage: (nodeId: string, imageUrl: string | null, sourceLabel?: string) => void;
   updateImageNodeData: (nodeId: string, patch: Partial<ImageNodeData>) => void;
@@ -864,6 +874,10 @@ interface CanvasState {
   updateBdjobsNodeData: (
     nodeId: string,
     patch: Partial<BdjobsNodeData>,
+  ) => void;
+  updateTelegramGlobalNodeData: (
+    nodeId: string,
+    patch: Partial<TelegramGlobalNodeData>,
   ) => void;
   setSuspectImageUrl: (nodeId: string, suspectImageUrl: string | null) => void;
   spawnImageNodeFromVideoFrame: (
@@ -1060,6 +1074,12 @@ interface CanvasState {
   analyzeBdjobsEmploymentForNode: (
     bdjobsNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runTelegramGlobalSearchForNode: (
+    telegramGlobalNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  analyzeTelegramLeaksForNode: (
+    telegramGlobalNodeId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   generateDorksForNode: (
     dorkNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -1157,6 +1177,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   analyzingBikroySellerIds: {},
   searchingBdjobsIds: {},
   analyzingBdjobsEmploymentIds: {},
+  searchingTelegramGlobalIds: {},
+  analyzingTelegramLeaksIds: {},
   chatNodeErrors: {},
   generatingDorkIds: {},
   extractingGeoIntelIds: {},
@@ -2978,11 +3000,90 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
+    let pendingTelegramGlobalPipeTargetId: string | null = null;
+    if (sourceNode && targetNode && targetNode.data.kind === 'telegramGlobal') {
+      let pipedQuery: string | null = null;
+
+      if (sourceNode.data.kind === 'phone') {
+        pipedQuery =
+          (
+            sourceNode.data.lastResult?.e164 ||
+            sourceNode.data.lastResult?.national ||
+            sourceNode.data.phoneInput
+          ).trim() || null;
+      } else if (sourceNode.data.kind === 'identity') {
+        pipedQuery =
+          (sourceNode.data.lastCheckedQuery || sourceNode.data.query).trim() ||
+          null;
+      } else if (sourceNode.data.kind === 'text') {
+        const selectedPhone =
+          sourceNode.data.selectedByCategory?.phones ||
+          sourceNode.data.extracted?.phones?.[0];
+        const selectedEmail =
+          sourceNode.data.selectedByCategory?.emails ||
+          sourceNode.data.extracted?.emails?.[0];
+        const selectedDomain =
+          sourceNode.data.selectedByCategory?.domains ||
+          sourceNode.data.extracted?.domains?.[0];
+        if (selectedPhone) {
+          pipedQuery = selectedPhone;
+        } else if (selectedEmail) {
+          pipedQuery = selectedEmail;
+        } else if (selectedDomain) {
+          pipedQuery = selectedDomain;
+        } else if (sourceNode.data.rawText.trim()) {
+          pipedQuery = sourceNode.data.rawText
+            .trim()
+            .split(/\r?\n/)[0]
+            .slice(0, 80);
+        }
+      } else if (sourceNode.data.kind === 'email') {
+        pipedQuery =
+          (
+            sourceNode.data.lastResult?.email ||
+            sourceNode.data.emailInput
+          ).trim() || null;
+      } else if (sourceNode.data.kind === 'search') {
+        pipedQuery =
+          (sourceNode.data.lastCheckedQuery || sourceNode.data.query).trim() ||
+          null;
+      }
+
+      if (pipedQuery) {
+        const finalQuery = pipedQuery;
+        nextNodes = nextNodes.map((node) => {
+          if (
+            node.id !== targetNode.id ||
+            node.data.kind !== 'telegramGlobal'
+          ) {
+            return node;
+          }
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              queryInput: finalQuery,
+            } satisfies TelegramGlobalNodeData,
+          };
+        });
+        const creds = readTelegramCredentialsFromStorage();
+        if (creds.apiId && creds.apiHash && creds.session) {
+          pendingTelegramGlobalPipeTargetId = targetNode.id;
+        }
+      }
+    }
+
     set({
       nodes: nextNodes,
       edges: nextEdges,
       chatContextMap: computeChatContextMap(nextNodes, nextEdges),
     });
+
+    if (pendingTelegramGlobalPipeTargetId) {
+      void get().runTelegramGlobalSearchForNode(
+        pendingTelegramGlobalPipeTargetId,
+      );
+    }
 
     if (pendingBdjobsPipeTargetId) {
       void get().runBdjobsSearchForNode(pendingBdjobsPipeTargetId);
@@ -3295,6 +3396,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addBdjobsNode: (position) => {
     get().deployNode('bdjobsNode', position);
+  },
+
+  addTelegramGlobalNode: (position) => {
+    get().deployNode('telegramGlobalNode', position);
   },
 
   updateImageNodeTitle: (nodeId, title) => {
@@ -4098,6 +4203,23 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             ...node.data,
             ...patch,
           } satisfies BdjobsNodeData,
+        };
+      }),
+    }));
+  },
+
+  updateTelegramGlobalNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((node) => {
+        if (node.id !== nodeId || node.data.kind !== 'telegramGlobal') {
+          return node;
+        }
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...patch,
+          } satisfies TelegramGlobalNodeData,
         };
       }),
     }));
@@ -8142,6 +8264,130 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         analyzingBdjobsEmploymentIds: {
           ...s.analyzingBdjobsEmploymentIds,
           [bdjobsNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runTelegramGlobalSearchForNode: async (telegramGlobalNodeId) => {
+    const tgNode = get().nodes.find((n) => n.id === telegramGlobalNodeId);
+    if (!tgNode || tgNode.data.kind !== 'telegramGlobal') {
+      return { ok: false, error: 'TelegramGlobalNode not found.' };
+    }
+
+    const sanitized = sanitizeTelegramGlobalQuery(tgNode.data.queryInput);
+    if (!sanitized.valid) {
+      return { ok: false, error: sanitized.error };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      searchingTelegramGlobalIds: {
+        ...s.searchingTelegramGlobalIds,
+        [telegramGlobalNodeId]: true,
+      },
+    }));
+
+    try {
+      const results = await runBackendTelegramGlobalSearch({
+        query: sanitized.query,
+      });
+      get().updateTelegramGlobalNodeData(telegramGlobalNodeId, {
+        queryInput: sanitized.query,
+        lastCheckedQuery: sanitized.query,
+        hasSearched: true,
+        results,
+        aiAnalysis: null,
+        aiModelUsed: null,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Telegram global search failed.',
+      };
+    } finally {
+      set((s) => ({
+        searchingTelegramGlobalIds: {
+          ...s.searchingTelegramGlobalIds,
+          [telegramGlobalNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  analyzeTelegramLeaksForNode: async (telegramGlobalNodeId) => {
+    const tgNode = get().nodes.find((n) => n.id === telegramGlobalNodeId);
+    if (!tgNode || tgNode.data.kind !== 'telegramGlobal') {
+      return { ok: false, error: 'TelegramGlobalNode not found.' };
+    }
+
+    if (tgNode.data.results.length === 0) {
+      return {
+        ok: false,
+        error:
+          'Search Global Telegram with matching messages first before analyzing leaks.',
+      };
+    }
+
+    const globalSettings = readGlobalSettings();
+    const activeProvider = globalSettings.provider;
+    const activeApiKey = getGlobalApiKey(activeProvider);
+    const providerMeta = getProviderMeta(activeProvider);
+    const resolvedModel =
+      globalSettings.model.trim() || providerMeta.defaultModel;
+
+    set((s) => ({
+      alertMessage: null,
+      analyzingTelegramLeaksIds: {
+        ...s.analyzingTelegramLeaksIds,
+        [telegramGlobalNodeId]: true,
+      },
+    }));
+
+    try {
+      const promptText = buildTelegramLeakAnalysisPrompt({
+        query: tgNode.data.lastCheckedQuery || tgNode.data.queryInput,
+        results: tgNode.data.results,
+      });
+
+      const analysisText = await runMultiProviderAnalysis({
+        provider: activeProvider,
+        model: resolvedModel,
+        apiKey: activeApiKey || undefined,
+        baseUrl: globalSettings.baseUrl || undefined,
+        providerType: globalSettings.baseUrl
+          ? globalSettings.providerType
+          : undefined,
+        systemPrompt:
+          'You are a threat intelligence and data-leak OSINT analyst. Assess Telegram public channel leak snippets strictly from the provided messages, identifying database dumps, combolists, or doxxing threads and grading exposure severity.',
+        promptText,
+        images: [],
+      });
+
+      get().updateTelegramGlobalNodeData(telegramGlobalNodeId, {
+        aiAnalysis: analysisText,
+        aiModelUsed: resolvedModel,
+      });
+
+      return { ok: true };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to analyze Telegram leak results.';
+      if (isApiAuthError(error)) {
+        set({ alertMessage: message || MISSING_API_KEY_MESSAGE });
+      }
+      return { ok: false, error: message };
+    } finally {
+      set((s) => ({
+        analyzingTelegramLeaksIds: {
+          ...s.analyzingTelegramLeaksIds,
+          [telegramGlobalNodeId]: false,
         },
       }));
     }

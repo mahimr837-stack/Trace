@@ -55,6 +55,7 @@ import type {
   CaseMetaNodeData,
   BikroyNodeData,
   BdjobsNodeData,
+  TelegramGlobalNodeData,
 } from '../types/osint';
 import { parseCoordinatesFromText, type GeoCoordinates } from './mapCoordinates';
 import { extractCandidateUsername } from './usernamePivot';
@@ -115,6 +116,7 @@ export const DEPLOYABLE_NODE_TYPES: readonly DeployableOsintNodeType[] = [
   'caseMetaNode',
   'bikroyNode',
   'bdjobsNode',
+  'telegramGlobalNode',
 ] as const;
 
 export function isDeployableOsintNodeType(
@@ -1085,6 +1087,27 @@ export function createOsintNode(params: {
         } satisfies BdjobsNodeData,
       };
     }
+    case 'telegramGlobalNode': {
+      const count = existingNodes.filter(
+        (n) => n.type === 'telegramGlobalNode',
+      ).length;
+      const offset = (count % 4) * 28;
+      return {
+        id: `tg-global-${index}`,
+        type: 'telegramGlobalNode',
+        position: explicitPosition ?? { x: 1120, y: 760 + offset },
+        data: {
+          kind: 'telegramGlobal',
+          title: `Telegram Global ${index}`,
+          queryInput: '',
+          lastCheckedQuery: null,
+          hasSearched: false,
+          results: [],
+          aiAnalysis: null,
+          aiModelUsed: null,
+        } satisfies TelegramGlobalNodeData,
+      };
+    }
   }
 }
 
@@ -1176,6 +1199,8 @@ export const HANDLE_IDS = {
   BIKROY_OUT: 'bikroy-out',
   BDJOBS_IN: 'bdjobs-in',
   BDJOBS_OUT: 'bdjobs-out',
+  TELEGRAM_GLOBAL_IN: 'telegram-global-in',
+  TELEGRAM_GLOBAL_OUT: 'telegram-global-out',
 } as const;
 
 /**
@@ -1455,6 +1480,8 @@ export function isValidOsintConnection(
   const targetIsBikroy = targetNode.type === 'bikroyNode';
   const sourceIsBdjobs = sourceNode.type === 'bdjobsNode';
   const targetIsBdjobs = targetNode.type === 'bdjobsNode';
+  const sourceIsTelegramGlobal = sourceNode.type === 'telegramGlobalNode';
+  const targetIsTelegramGlobal = targetNode.type === 'telegramGlobalNode';
 
   // ImageNode -> CropNode (manual target extraction chain of custody)
   if (sourceIsImage && targetIsCrop) {
@@ -3295,6 +3322,66 @@ export function isValidOsintConnection(
     const toTargetPort =
       !connection.targetHandle || connection.targetHandle === expectedTarget;
     return fromBdjobsOut && toTargetPort;
+  }
+
+  // TextNode / PhoneNode / IdentityNode / EmailNode / SearchNode -> TelegramGlobalNode (TELEGRAM_GLOBAL_IN)
+  if (
+    (sourceIsText ||
+      sourceIsPhone ||
+      sourceIsIdentity ||
+      sourceIsEmail ||
+      sourceIsSearch) &&
+    targetIsTelegramGlobal
+  ) {
+    const expectedOut = sourceIsText
+      ? HANDLE_IDS.TEXT_OUT
+      : sourceIsPhone
+        ? HANDLE_IDS.PHONE_OUT
+        : sourceIsIdentity
+          ? HANDLE_IDS.IDENTITY_OUT
+          : sourceIsEmail
+            ? HANDLE_IDS.EMAIL_OUT
+            : HANDLE_IDS.SEARCH_OUT;
+    const fromSourceOut =
+      !connection.sourceHandle || connection.sourceHandle === expectedOut;
+    const toTelegramGlobalIn =
+      !connection.targetHandle ||
+      connection.targetHandle === HANDLE_IDS.TELEGRAM_GLOBAL_IN;
+    return fromSourceOut && toTelegramGlobalIn;
+  }
+
+  // TelegramGlobalNode (TELEGRAM_GLOBAL_OUT) -> ChatNode / ResultNode / PhoneNode / IdentityNode / EmailNode / TextNode
+  if (
+    sourceIsTelegramGlobal &&
+    (targetIsChat ||
+      targetIsResult ||
+      targetIsPhone ||
+      targetIsIdentity ||
+      targetIsEmail ||
+      targetIsDomain)
+  ) {
+    const fromTelegramGlobalOut =
+      !connection.sourceHandle ||
+      connection.sourceHandle === HANDLE_IDS.TELEGRAM_GLOBAL_OUT;
+    if (targetIsChat) {
+      const toChatPort =
+        !connection.targetHandle ||
+        connection.targetHandle === HANDLE_IDS.CHAT_GLOBAL_IN ||
+        connection.targetHandle === HANDLE_IDS.CHAT_SPECIFIC_IN;
+      return fromTelegramGlobalOut && toChatPort;
+    }
+    const expectedTarget = targetIsResult
+      ? HANDLE_IDS.RESULT_IN
+      : targetIsPhone
+        ? HANDLE_IDS.PHONE_IN
+        : targetIsIdentity
+          ? HANDLE_IDS.IDENTITY_IN
+          : targetIsEmail
+            ? HANDLE_IDS.EMAIL_IN
+            : HANDLE_IDS.DOMAIN_IN;
+    const toTargetPort =
+      !connection.targetHandle || connection.targetHandle === expectedTarget;
+    return fromTelegramGlobalOut && toTargetPort;
   }
 
   // CaseMetaNode (CASE_META_OUT) -> ReportNode (REPORT_IN)

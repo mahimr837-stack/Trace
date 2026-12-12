@@ -61,6 +61,7 @@ import type {
 } from '../utils/vtReputation';
 import type { BikroyListing } from '../utils/bikroyIntel';
 import type { BdjobsListing } from '../utils/bdjobsIntel';
+import type { TelegramGlobalResultItem } from '../utils/telegramGlobalIntel';
 
 export interface OsintProject {
   id: string;
@@ -586,6 +587,17 @@ export interface BdjobsNodeData {
   aiModelUsed?: string | null;
 }
 
+export interface TelegramGlobalNodeData {
+  kind: 'telegramGlobal';
+  title: string;
+  queryInput: string;
+  lastCheckedQuery?: string | null;
+  hasSearched?: boolean;
+  results: TelegramGlobalResultItem[];
+  aiAnalysis?: string | null;
+  aiModelUsed?: string | null;
+}
+
 export type OsintNodeData =
   | ImageNodeData
   | CropNodeData
@@ -637,7 +649,8 @@ export type OsintNodeData =
   | MapperNodeData
   | CaseMetaNodeData
   | BikroyNodeData
-  | BdjobsNodeData;
+  | BdjobsNodeData
+  | TelegramGlobalNodeData;
 export type OsintNode = Node<OsintNodeData>;
 
 export type DeployableOsintNodeType =
@@ -691,7 +704,8 @@ export type DeployableOsintNodeType =
   | 'mapperNode'
   | 'caseMetaNode'
   | 'bikroyNode'
-  | 'bdjobsNode';
+  | 'bdjobsNode'
+  | 'telegramGlobalNode';
 
 export interface ChatContextEntry {
   globalImageIds: string[];

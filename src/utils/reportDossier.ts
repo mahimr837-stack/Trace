@@ -759,6 +759,24 @@ function summarizeNodeForDossier(
         },
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    case 'telegramGlobal':
+      return {
+        ...base,
+        vector: 'Telegram Global Channel Search (MTProto)',
+        inputs: {
+          query: node.data.lastCheckedQuery || node.data.queryInput || null,
+        },
+        results: {
+          matchCount: node.data.results.length,
+          messages: node.data.results.slice(0, 20).map((m) => ({
+            channelName: m.channelName,
+            date: m.date,
+            senderId: m.senderId,
+            snippet: m.messageText.slice(0, 500),
+          })),
+        },
+        aiAnalysis: node.data.aiAnalysis ?? null,
+      };
     default:
       return {
         ...base,

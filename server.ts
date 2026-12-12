@@ -202,6 +202,13 @@ import {
   sanitizeBdjobsQuery,
 } from './src/utils/bdjobsIntel';
 import { runBdjobsSearch } from './src/utils/bdjobsScraper';
+import {
+  MAX_TELEGRAM_GLOBAL_RESULTS,
+  MISSING_TELEGRAM_CREDENTIALS_MESSAGE,
+  sanitizeTelegramGlobalQuery,
+  TelegramGlobalSearchError,
+} from './src/utils/telegramGlobalIntel';
+import { runTelegramGlobalSearch } from './src/utils/telegramGlobalClient';
 
 // Prefer IPv4 DNS resolution so outbound fetch calls (Gemini, Wayback, OSINT) never stall on broken IPv6 routes.
 try {
@@ -3159,6 +3166,77 @@ export async function startServer() {
         error instanceof Error ? error.message : 'BDJobs search failed.';
       console.error(`[api] POST /api/osint/bdjobs-search failed: ${message}`);
       res.status(status).json({ error: message, code });
+    }
+  });
+
+  // Server-side Telegram Global Search endpoint via GramJS MTProto user session
+  app.post('/api/osint/telegram-global', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { query?: unknown };
+    const telegramApiId =
+      extractCustomHeaderKey(req, 'x-telegram-api-id') ||
+      readServerEnvKey('TELEGRAM_API_ID');
+    const telegramApiHash =
+      extractCustomHeaderKey(req, 'x-telegram-api-hash') ||
+      readServerEnvKey('TELEGRAM_API_HASH');
+    const telegramSession =
+      extractCustomHeaderKey(req, 'x-telegram-session') ||
+      readServerEnvKey('TELEGRAM_SESSION');
+
+    if (!telegramApiId || !telegramApiHash || !telegramSession) {
+      res.status(400).json({
+        error: MISSING_TELEGRAM_CREDENTIALS_MESSAGE,
+        code: 'MISSING_TELEGRAM_CREDENTIALS',
+      });
+      return;
+    }
+
+    const sanitized = sanitizeTelegramGlobalQuery(body.query);
+    if (!sanitized.valid) {
+      res.status(400).json({
+        error: sanitized.error,
+        code: 'INVALID_QUERY',
+      });
+      return;
+    }
+
+    console.log(
+      `[api] POST /api/osint/telegram-global received (query=${sanitized.query.slice(0, 120)})`,
+    );
+
+    try {
+      const results = await runTelegramGlobalSearch({
+        query: sanitized.query,
+        apiId: telegramApiId,
+        apiHash: telegramApiHash,
+        session: telegramSession,
+        limit: MAX_TELEGRAM_GLOBAL_RESULTS,
+        timeoutMs: 15_000,
+      });
+      console.log(
+        `[api] POST /api/osint/telegram-global succeeded (query=${sanitized.query.slice(0, 80)}, count=${results.length})`,
+      );
+      res.json(results);
+    } catch (error) {
+      const status =
+        error instanceof TelegramGlobalSearchError ? error.status : 500;
+      const code =
+        error instanceof TelegramGlobalSearchError
+          ? error.code
+          : 'TELEGRAM_SEARCH_FAILED';
+      const retryAfterSeconds =
+        error instanceof TelegramGlobalSearchError
+          ? error.retryAfterSeconds
+          : undefined;
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Telegram global search failed.';
+      console.error(`[api] POST /api/osint/telegram-global failed: ${message}`);
+      res.status(status).json({
+        error: message,
+        code,
+        ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+      });
     }
   });
 

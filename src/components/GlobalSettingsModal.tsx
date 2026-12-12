@@ -56,6 +56,9 @@ interface ApiKeysDraft {
   virusTotalKey: string;
   intelXKey: string;
   githubToken: string;
+  telegramApiId: string;
+  telegramApiHash: string;
+  telegramSession: string;
 }
 
 type SettingsTab = 'providers' | 'apiKeys';
@@ -80,6 +83,9 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
     virusTotalKey: initialGlobal.virusTotalKey,
     intelXKey: initialGlobal.intelXKey,
     githubToken: initialGlobal.githubToken,
+    telegramApiId: initialGlobal.telegramApiId,
+    telegramApiHash: initialGlobal.telegramApiHash,
+    telegramSession: initialGlobal.telegramSession,
   });
   const [showFormApiKey, setShowFormApiKey] = useState(false);
   const [visibleKeys, setVisibleKeys] = useState<Record<keyof ApiKeysDraft, boolean>>({
@@ -87,6 +93,9 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
     virusTotalKey: false,
     intelXKey: false,
     githubToken: false,
+    telegramApiId: false,
+    telegramApiHash: false,
+    telegramSession: false,
   });
 
   const [isFormOpen, setIsFormOpen] = useState<boolean>(
@@ -114,6 +123,9 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
         apiKeysDraft.virusTotalKey,
         apiKeysDraft.intelXKey,
         apiKeysDraft.githubToken,
+        apiKeysDraft.telegramApiId,
+        apiKeysDraft.telegramApiHash,
+        apiKeysDraft.telegramSession,
       ].filter((k) => k.trim().length > 0).length,
     [apiKeysDraft],
   );
@@ -131,6 +143,9 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
         virusTotalKey: nextApiKeys.virusTotalKey,
         intelXKey: nextApiKeys.intelXKey,
         githubToken: nextApiKeys.githubToken,
+        telegramApiId: nextApiKeys.telegramApiId,
+        telegramApiHash: nextApiKeys.telegramApiHash,
+        telegramSession: nextApiKeys.telegramSession,
       });
       setModelConfig({
         provider: saved.provider,
@@ -625,7 +640,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                   <span>API Keys</span>
                 </span>
                 <span className="rounded border border-gray-700 bg-gray-950 px-1.5 py-0.5 font-mono text-[10px] text-gray-400">
-                  {configuredKeyCount}/4
+                  {configuredKeyCount}/7
                 </span>
               </button>
             </div>
@@ -679,6 +694,30 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                         label: 'GitHub Token',
                         placeholder: 'ghp_... (GITHUB_TOKEN)',
                         hint: 'Used by Code Recon Node for code search & higher rate limits (header: x-github-token)',
+                      },
+                      {
+                        field: 'telegramApiId',
+                        id: 'global-telegram-api-id-input',
+                        testId: 'global-telegram-api-id-input',
+                        label: 'Telegram API ID',
+                        placeholder: '12345678 (my.telegram.org)',
+                        hint: 'Used by Telegram Global Search Node (header: x-telegram-api-id)',
+                      },
+                      {
+                        field: 'telegramApiHash',
+                        id: 'global-telegram-api-hash-input',
+                        testId: 'global-telegram-api-hash-input',
+                        label: 'Telegram API Hash',
+                        placeholder: '32-char hex api_hash',
+                        hint: 'Used by Telegram Global Search Node (header: x-telegram-api-hash)',
+                      },
+                      {
+                        field: 'telegramSession',
+                        id: 'global-telegram-session-input',
+                        testId: 'global-telegram-session-input',
+                        label: 'Telegram StringSession',
+                        placeholder: 'GramJS StringSession...',
+                        hint: 'MTProto user StringSession for Global Telegram Search (header: x-telegram-session)',
                       },
                     ] as const
                   ).map((item) => {

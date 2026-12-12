@@ -13,6 +13,11 @@ export const GLOBAL_SHODAN_KEY_STORAGE_KEY = 'traceboard_shodan_api_key';
 export const GLOBAL_VT_KEY_STORAGE_KEY = 'traceboard_virustotal_api_key';
 export const GLOBAL_INTELX_KEY_STORAGE_KEY = 'traceboard_intelx_api_key';
 export const GLOBAL_GITHUB_TOKEN_STORAGE_KEY = 'traceboard_github_token';
+export const GLOBAL_TELEGRAM_API_ID_STORAGE_KEY = 'traceboard_telegram_api_id';
+export const GLOBAL_TELEGRAM_API_HASH_STORAGE_KEY =
+  'traceboard_telegram_api_hash';
+export const GLOBAL_TELEGRAM_SESSION_STORAGE_KEY =
+  'traceboard_telegram_session';
 export const GLOBAL_CUSTOM_PROVIDERS_STORAGE_KEY = 'traceboard_custom_providers';
 export const GLOBAL_ACTIVE_CUSTOM_PROVIDER_ID_KEY =
   'traceboard_active_custom_provider_id';
@@ -79,6 +84,9 @@ export interface GlobalSettingsState {
   virusTotalKey: string;
   intelXKey: string;
   githubToken: string;
+  telegramApiId: string;
+  telegramApiHash: string;
+  telegramSession: string;
   providerConfigs: Record<LlmProviderId, ProviderConfigEntry>;
   customProviders: CustomProviderConfig[];
   activeCustomProviderId: string | null;
@@ -193,6 +201,9 @@ export function readGlobalSettings(): GlobalSettingsState {
       virusTotalKey: '',
       intelXKey: '',
       githubToken: '',
+      telegramApiId: '',
+      telegramApiHash: '',
+      telegramSession: '',
       providerConfigs,
       customProviders: [],
       activeCustomProviderId: null,
@@ -208,6 +219,9 @@ export function readGlobalSettings(): GlobalSettingsState {
   let virusTotalKey = '';
   let intelXKey = '';
   let githubToken = '';
+  let telegramApiId = '';
+  let telegramApiHash = '';
+  let telegramSession = '';
   let customProviders: CustomProviderConfig[] = [];
   let activeCustomProviderId: string | null = null;
 
@@ -230,6 +244,15 @@ export function readGlobalSettings(): GlobalSettingsState {
         }
         if (typeof parsed.githubToken === 'string') {
           githubToken = parsed.githubToken.trim();
+        }
+        if (typeof parsed.telegramApiId === 'string') {
+          telegramApiId = parsed.telegramApiId.trim();
+        }
+        if (typeof parsed.telegramApiHash === 'string') {
+          telegramApiHash = parsed.telegramApiHash.trim();
+        }
+        if (typeof parsed.telegramSession === 'string') {
+          telegramSession = parsed.telegramSession.trim();
         }
         if (Array.isArray(parsed.customProviders)) {
           customProviders = parsed.customProviders
@@ -365,6 +388,39 @@ export function readGlobalSettings(): GlobalSettingsState {
     ) {
       githubToken = directGithubToken.trim();
     }
+    const directTelegramApiId =
+      storage.getItem(GLOBAL_TELEGRAM_API_ID_STORAGE_KEY) ??
+      storage.getItem('telegram_api_id') ??
+      storage.getItem('telegramApiId');
+    if (
+      typeof directTelegramApiId === 'string' &&
+      directTelegramApiId.trim() &&
+      !telegramApiId
+    ) {
+      telegramApiId = directTelegramApiId.trim();
+    }
+    const directTelegramApiHash =
+      storage.getItem(GLOBAL_TELEGRAM_API_HASH_STORAGE_KEY) ??
+      storage.getItem('telegram_api_hash') ??
+      storage.getItem('telegramApiHash');
+    if (
+      typeof directTelegramApiHash === 'string' &&
+      directTelegramApiHash.trim() &&
+      !telegramApiHash
+    ) {
+      telegramApiHash = directTelegramApiHash.trim();
+    }
+    const directTelegramSession =
+      storage.getItem(GLOBAL_TELEGRAM_SESSION_STORAGE_KEY) ??
+      storage.getItem('telegram_session') ??
+      storage.getItem('telegramSession');
+    if (
+      typeof directTelegramSession === 'string' &&
+      directTelegramSession.trim() &&
+      !telegramSession
+    ) {
+      telegramSession = directTelegramSession.trim();
+    }
   } catch {
     // Fallback to defaults if JSON in localStorage is corrupted
   }
@@ -393,6 +449,9 @@ export function readGlobalSettings(): GlobalSettingsState {
     virusTotalKey,
     intelXKey,
     githubToken,
+    telegramApiId,
+    telegramApiHash,
+    telegramSession,
     providerConfigs,
     customProviders,
     activeCustomProviderId,
@@ -411,6 +470,18 @@ function persistGlobalSettingsState(nextState: GlobalSettingsState): void {
     storage.setItem(GLOBAL_VT_KEY_STORAGE_KEY, nextState.virusTotalKey);
     storage.setItem(GLOBAL_INTELX_KEY_STORAGE_KEY, nextState.intelXKey);
     storage.setItem(GLOBAL_GITHUB_TOKEN_STORAGE_KEY, nextState.githubToken);
+    storage.setItem(
+      GLOBAL_TELEGRAM_API_ID_STORAGE_KEY,
+      nextState.telegramApiId,
+    );
+    storage.setItem(
+      GLOBAL_TELEGRAM_API_HASH_STORAGE_KEY,
+      nextState.telegramApiHash,
+    );
+    storage.setItem(
+      GLOBAL_TELEGRAM_SESSION_STORAGE_KEY,
+      nextState.telegramSession,
+    );
     storage.setItem(
       GLOBAL_CUSTOM_PROVIDERS_STORAGE_KEY,
       JSON.stringify(nextState.customProviders),
@@ -438,6 +509,9 @@ export function saveCustomProviders(input: {
   virusTotalKey?: string;
   intelXKey?: string;
   githubToken?: string;
+  telegramApiId?: string;
+  telegramApiHash?: string;
+  telegramSession?: string;
 }): GlobalSettingsState {
   const current = readGlobalSettings();
   const sanitizedProviders = input.customProviders
@@ -467,6 +541,18 @@ export function saveCustomProviders(input: {
     typeof input.githubToken === 'string'
       ? input.githubToken.trim()
       : current.githubToken;
+  const telegramApiId =
+    typeof input.telegramApiId === 'string'
+      ? input.telegramApiId.trim()
+      : current.telegramApiId;
+  const telegramApiHash =
+    typeof input.telegramApiHash === 'string'
+      ? input.telegramApiHash.trim()
+      : current.telegramApiHash;
+  const telegramSession =
+    typeof input.telegramSession === 'string'
+      ? input.telegramSession.trim()
+      : current.telegramSession;
 
   const nextProvider = activeCustom
     ? inferLegacyProviderIdFromCustom(activeCustom)
@@ -502,6 +588,9 @@ export function saveCustomProviders(input: {
     virusTotalKey,
     intelXKey,
     githubToken,
+    telegramApiId,
+    telegramApiHash,
+    telegramSession,
     providerConfigs: nextProviderConfigs,
     customProviders: sanitizedProviders,
     activeCustomProviderId: activeCustom ? activeCustom.id : null,
@@ -524,6 +613,9 @@ export function saveGlobalSettings(input: {
   virusTotalKey?: string;
   intelXKey?: string;
   githubToken?: string;
+  telegramApiId?: string;
+  telegramApiHash?: string;
+  telegramSession?: string;
   providerConfigs?: Partial<Record<LlmProviderId, ProviderConfigEntry>>;
   customProviders?: CustomProviderConfig[];
   activeCustomProviderId?: string | null;
@@ -554,6 +646,18 @@ export function saveGlobalSettings(input: {
     typeof input.githubToken === 'string'
       ? input.githubToken.trim()
       : current.githubToken;
+  const telegramApiId =
+    typeof input.telegramApiId === 'string'
+      ? input.telegramApiId.trim()
+      : current.telegramApiId;
+  const telegramApiHash =
+    typeof input.telegramApiHash === 'string'
+      ? input.telegramApiHash.trim()
+      : current.telegramApiHash;
+  const telegramSession =
+    typeof input.telegramSession === 'string'
+      ? input.telegramSession.trim()
+      : current.telegramSession;
 
   const customProviders = Array.isArray(input.customProviders)
     ? input.customProviders
@@ -601,6 +705,9 @@ export function saveGlobalSettings(input: {
     virusTotalKey,
     intelXKey,
     githubToken,
+    telegramApiId,
+    telegramApiHash,
+    telegramSession,
     providerConfigs: nextProviderConfigs,
     customProviders,
     activeCustomProviderId,
@@ -662,6 +769,9 @@ export function saveGlobalOsintApiKeys(keys: {
   virusTotalKey?: string;
   intelXKey?: string;
   githubToken?: string;
+  telegramApiId?: string;
+  telegramApiHash?: string;
+  telegramSession?: string;
 }): GlobalSettingsState {
   const current = readGlobalSettings();
   return saveGlobalSettings({
@@ -686,6 +796,18 @@ export function saveGlobalOsintApiKeys(keys: {
       keys.githubToken !== undefined
         ? keys.githubToken.trim()
         : current.githubToken,
+    telegramApiId:
+      keys.telegramApiId !== undefined
+        ? keys.telegramApiId.trim()
+        : current.telegramApiId,
+    telegramApiHash:
+      keys.telegramApiHash !== undefined
+        ? keys.telegramApiHash.trim()
+        : current.telegramApiHash,
+    telegramSession:
+      keys.telegramSession !== undefined
+        ? keys.telegramSession.trim()
+        : current.telegramSession,
     providerConfigs: current.providerConfigs,
     customProviders: current.customProviders,
     activeCustomProviderId: current.activeCustomProviderId,
