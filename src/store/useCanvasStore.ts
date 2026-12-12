@@ -722,6 +722,9 @@ interface CanvasState {
     provider: LlmProviderId;
     apiKey: string;
     model: string;
+    baseUrl?: string;
+    localBaseUrl?: string;
+    activeCustomProviderId?: string | null;
   }) => void;
   setShodanApiKey: (shodanApiKey: string) => void;
   setAlertMessage: (message: string | null) => void;
@@ -1874,21 +1877,34 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     });
   },
 
-  setModelConfig: ({ provider, apiKey, model }) =>
+  setModelConfig: ({
+    provider,
+    apiKey,
+    model,
+    baseUrl,
+    localBaseUrl,
+    activeCustomProviderId,
+  }) =>
     set((state) => {
+      const effectiveApiKey = provider === 'local' ? '' : apiKey;
       const nextConfigs = {
         ...state.providerConfigs,
-        [provider]: { apiKey, model },
+        [provider]: { apiKey: effectiveApiKey, model },
       };
       saveGlobalSettings({
         provider,
-        apiKey,
+        apiKey: effectiveApiKey,
         model,
+        ...(baseUrl !== undefined ? { baseUrl } : {}),
+        ...(localBaseUrl !== undefined ? { localBaseUrl } : {}),
+        ...(activeCustomProviderId !== undefined
+          ? { activeCustomProviderId }
+          : {}),
         providerConfigs: nextConfigs,
       });
       return {
         provider,
-        apiKey,
+        apiKey: effectiveApiKey,
         model,
         providerConfigs: nextConfigs,
         alertMessage: null,

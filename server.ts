@@ -13,15 +13,20 @@ import { GoogleGenAI, type GenerateContentResponse } from '@google/genai';
 import {
   buildAnthropicRequest,
   buildOpenAiCompatibleRequest,
+  DEFAULT_LOCAL_LLM_BASE_URL,
   extractAnthropicResponseText,
   extractOpenAiResponseText,
   getProviderMeta,
   INVALID_GEMINI_MODEL_ERROR,
   isValidGeminiModelName,
   LLM_PROVIDERS,
+  LOCAL_AI_CONNECTION_ERROR_CODE,
+  LOCAL_AI_CONNECTION_ERROR_MESSAGE,
   normalizeProviderModel,
   parseAvailableModelsResponse,
   readApiErrorMessage,
+  resolveLocalChatCompletionsUrl,
+  resolveLocalTagsUrl,
   resolveModelsEndpointUrl,
   type LlmProviderId,
 } from './src/utils/llmProviders';
@@ -261,6 +266,7 @@ interface LlmGenerateBody {
   providerType?: CustomProviderType;
   model?: string;
   promptText?: string;
+  messages?: Array<{ role: string; content: unknown }>;
   images?: InlineImageInput[];
   systemPrompt?: string;
 }
@@ -318,7 +324,18 @@ const PROVIDER_ENV_KEYS: Record<LlmProviderId, string> = {
   openrouter: 'OPENROUTER_API_KEY',
   deepseek: 'DEEPSEEK_API_KEY',
   mistral: 'MISTRAL_API_KEY',
+  local: 'LOCAL_LLM_BASE_URL',
 };
+
+class LocalAiUnavailableError extends Error {
+  readonly status = 503;
+  readonly code = LOCAL_AI_CONNECTION_ERROR_CODE;
+
+  constructor(message = LOCAL_AI_CONNECTION_ERROR_MESSAGE) {
+    super(message);
+    this.name = 'LocalAiUnavailableError';
+  }
+}
 
 const MISSING_API_KEY_MESSAGE =
   'Please set your API key in the Dashboard Settings.';
@@ -910,6 +927,7 @@ async function executeProviderGeneration(params: {
   providerType?: CustomProviderType;
   model: string;
   promptText: string;
+  messages?: Array<{ role: string; content: unknown }>;
   images: InlineImageInput[];
   systemPrompt?: string;
 }): Promise<string> {
@@ -920,11 +938,75 @@ async function executeProviderGeneration(params: {
     providerType,
     model,
     promptText,
+    messages,
     images,
     systemPrompt,
   } = params;
 
   const cleanBaseUrl = typeof baseUrl === 'string' ? baseUrl.trim().replace(/\/+$/, '') : '';
+
+  if (provider === 'local') {
+    const localBaseUrl = cleanBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL;
+    const targetUrl = resolveLocalChatCompletionsUrl(localBaseUrl);
+    const resolvedLocalModel =
+      model.trim() || getProviderMeta('local').defaultModel;
+    const spec = buildOpenAiCompatibleRequest({
+      provider: 'local',
+      apiKey: '',
+      model: resolvedLocalModel,
+      promptText,
+      images,
+      systemPrompt,
+      baseUrl: localBaseUrl,
+    });
+    // Explicitly strip any Authorization header for local Ollama / LM Studio servers
+    const localHeaders: Record<string, string> = { ...spec.headers };
+    delete localHeaders.Authorization;
+    delete localHeaders.authorization;
+
+    const requestBody =
+      Array.isArray(messages) && messages.length > 0 && !promptText
+        ? {
+            model: resolvedLocalModel,
+            messages,
+          }
+        : spec.body;
+
+    let upstreamRes: globalThis.Response;
+    try {
+      upstreamRes = await fetchWithTimeout(
+        targetUrl,
+        {
+          method: 'POST',
+          headers: localHeaders,
+          body: JSON.stringify(requestBody),
+        },
+        AI_REQUEST_TIMEOUT_MS,
+        'Local AI',
+      );
+    } catch (error) {
+      if (
+        error instanceof UpstreamTimeoutError ||
+        (error instanceof Error &&
+          /fetch failed|econnrefused|enotfound|econnreset|etimedout|network/i.test(
+            `${error.message} ${describeErrorCause(error)}`,
+          ))
+      ) {
+        throw new LocalAiUnavailableError(LOCAL_AI_CONNECTION_ERROR_MESSAGE);
+      }
+      throw new LocalAiUnavailableError(LOCAL_AI_CONNECTION_ERROR_MESSAGE);
+    }
+
+    const json = (await upstreamRes.json().catch(() => null)) as unknown;
+    if (!upstreamRes.ok) {
+      throw new Error(readApiErrorMessage(json, upstreamRes.status));
+    }
+    return (
+      extractOpenAiResponseText(json) ||
+      'Local AI returned an empty response for this inspection.'
+    );
+  }
+
   if (cleanBaseUrl) {
     const resolvedType: CustomProviderType =
       providerType === 'anthropic' ? 'anthropic' : 'openai';
@@ -1271,13 +1353,119 @@ export async function startServer() {
     }
   });
 
-  // Unified server-side proxy route for all LLM providers (custom OpenAI-compatible/Anthropic baseUrl + built-in providers)
+  // Health check & model discovery for optional Local AI (Ollama / LM Studio)
+  app.get('/api/local/status', async (req: Request, res: Response) => {
+    const rawBaseUrl =
+      typeof req.query.baseUrl === 'string' && req.query.baseUrl.trim()
+        ? req.query.baseUrl.trim().replace(/\/+$/, '')
+        : DEFAULT_LOCAL_LLM_BASE_URL;
+
+    if (!isValidHttpUrl(rawBaseUrl)) {
+      res.status(400).json({
+        ok: false,
+        error: 'baseUrl must be a valid http:// or https:// URL.',
+      });
+      return;
+    }
+
+    const tagsUrl = resolveLocalTagsUrl(rawBaseUrl);
+    let hostPort = 'localhost:11434';
+    try {
+      hostPort = new URL(tagsUrl).host || 'localhost:11434';
+    } catch {
+      hostPort = 'localhost:11434';
+    }
+
+    const localHeaders: Record<string, string> = {
+      Accept: 'application/json',
+    };
+
+    try {
+      let endpointUsed = tagsUrl;
+      let upstreamRes = await fetchWithTimeout(
+        tagsUrl,
+        {
+          method: 'GET',
+          headers: localHeaders,
+        },
+        5_000,
+        'Local AI Status',
+      );
+
+      // LM Studio serves OpenAI-compatible `/v1/models` rather than Ollama's `/api/tags`
+      if (upstreamRes.status === 404) {
+        const modelsFallbackUrl = resolveModelsEndpointUrl(rawBaseUrl, 'openai');
+        const fallbackRes = await fetchWithTimeout(
+          modelsFallbackUrl,
+          {
+            method: 'GET',
+            headers: localHeaders,
+          },
+          5_000,
+          'Local AI Models',
+        );
+        if (fallbackRes.ok) {
+          upstreamRes = fallbackRes;
+          endpointUsed = modelsFallbackUrl;
+        }
+      }
+
+      const rawText = await upstreamRes.text().catch(() => '');
+      let json: unknown = null;
+      if (rawText) {
+        try {
+          json = JSON.parse(rawText);
+        } catch {
+          json = null;
+        }
+      }
+
+      if (!upstreamRes.ok) {
+        res.status(503).json({
+          ok: false,
+          error: `Ollama not detected on ${hostPort}`,
+          code: LOCAL_AI_CONNECTION_ERROR_CODE,
+        });
+        return;
+      }
+
+      const models = parseAvailableModelsResponse(json);
+      console.log(
+        `[api] GET /api/local/status succeeded (endpoint=${endpointUsed}, models=${models.length})`,
+      );
+      res.json({
+        ok: true,
+        provider: 'local',
+        baseUrl: rawBaseUrl,
+        endpoint: endpointUsed,
+        models,
+      });
+    } catch (error) {
+      console.warn(
+        `[api] GET /api/local/status failed (target=${tagsUrl}): ${describeErrorCause(error)}`,
+      );
+      res.status(503).json({
+        ok: false,
+        error: `Ollama not detected on ${hostPort}`,
+        code: LOCAL_AI_CONNECTION_ERROR_CODE,
+      });
+    }
+  });
+
+  // Unified server-side proxy route for all LLM providers (custom OpenAI-compatible/Anthropic baseUrl + built-in providers + optional Local AI)
   const handleLlmGenerate = async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as LlmGenerateBody;
     const promptText =
       typeof body.promptText === 'string' ? body.promptText.trim() : '';
+    const rawMessages = Array.isArray(body.messages) ? body.messages : undefined;
 
-    if (!promptText) {
+    const providerId: LlmProviderId =
+      body.provider &&
+      LLM_PROVIDERS.some((p) => p.id === body.provider)
+        ? body.provider
+        : 'google';
+
+    if (!promptText && !(providerId === 'local' && rawMessages && rawMessages.length > 0)) {
       res.status(400).json({ error: 'promptText is required.' });
       return;
     }
@@ -1292,17 +1480,67 @@ export async function startServer() {
       });
       return;
     }
+
+    if (providerId === 'local') {
+      const localBaseUrl = customBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL;
+      const rawModel = typeof body.model === 'string' ? body.model.trim() : '';
+      const resolvedLocalModel =
+        rawModel || getProviderMeta('local').defaultModel;
+      const systemPrompt =
+        typeof body.systemPrompt === 'string' ? body.systemPrompt.trim() : '';
+      const images = sanitizeInlineImages(body.images);
+
+      console.log(
+        `[api] POST ${req.path} received (provider=local, model=${resolvedLocalModel}, baseUrl=${localBaseUrl}, auth=stripped, images=${images.length}, promptChars=${promptText.length})`,
+      );
+
+      try {
+        const text = await executeProviderGeneration({
+          provider: 'local',
+          apiKey: '',
+          baseUrl: localBaseUrl,
+          model: resolvedLocalModel,
+          promptText,
+          messages: rawMessages,
+          images,
+          systemPrompt,
+        });
+        console.log(
+          `[api] POST ${req.path} succeeded (provider=local, model=${resolvedLocalModel}, responseChars=${text.length})`,
+        );
+        res.json({ text });
+      } catch (error) {
+        if (error instanceof LocalAiUnavailableError) {
+          console.error(
+            `[api] POST ${req.path} local connection error (baseUrl=${localBaseUrl}): ${error.message}`,
+          );
+          res.status(error.status).json({
+            error: error.message,
+            code: error.code,
+          });
+          return;
+        }
+        const formatted = formatServerProviderError(
+          'Local AI',
+          'LOCAL_LLM_BASE_URL',
+          error,
+        );
+        console.error(
+          `[api] POST ${req.path} failed (status=${formatted.status}, provider=local, model=${resolvedLocalModel}): ${formatted.message}`,
+        );
+        res.status(formatted.status).json({
+          error: formatted.message,
+          ...(formatted.code ? { code: formatted.code } : {}),
+        });
+      }
+      return;
+    }
+
     const customProviderType: CustomProviderType | undefined = customBaseUrl
       ? body.providerType === 'anthropic'
         ? 'anthropic'
         : 'openai'
       : undefined;
-
-    const providerId: LlmProviderId =
-      body.provider &&
-      LLM_PROVIDERS.some((p) => p.id === body.provider)
-        ? body.provider
-        : 'google';
 
     const rawModel = typeof body.model === 'string' ? body.model.trim() : '';
     if (

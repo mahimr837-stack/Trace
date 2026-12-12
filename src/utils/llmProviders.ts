@@ -10,6 +10,7 @@ import {
   type AvailableModelOption,
   type CustomProviderType,
 } from './globalSettings';
+import { showToast } from './toast';
 
 export type LlmProviderId =
   | 'anthropic'
@@ -17,7 +18,42 @@ export type LlmProviderId =
   | 'openrouter'
   | 'google'
   | 'deepseek'
-  | 'mistral';
+  | 'mistral'
+  | 'local';
+
+export const DEFAULT_LOCAL_LLM_BASE_URL = 'http://localhost:11434/v1';
+export const LOCAL_AI_DISCLAIMER =
+  'Requires Ollama or LM Studio running on your machine. Best for PCs with dedicated GPUs.';
+export const LOCAL_AI_CONNECTION_ERROR_CODE = 'LOCAL_AI_UNREACHABLE';
+export const LOCAL_AI_CONNECTION_ERROR_MESSAGE =
+  'Local AI not detected. Make sure Ollama is running and allow CORS.';
+
+export class LocalAiConnectionError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(
+    message = LOCAL_AI_CONNECTION_ERROR_MESSAGE,
+    status = 503,
+    code = LOCAL_AI_CONNECTION_ERROR_CODE,
+  ) {
+    super(message);
+    this.name = 'LocalAiConnectionError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function isLocalAiConnectionError(
+  error: unknown,
+): error is LocalAiConnectionError {
+  return (
+    error instanceof LocalAiConnectionError ||
+    (error instanceof Error &&
+      'code' in error &&
+      (error as { code?: unknown }).code === LOCAL_AI_CONNECTION_ERROR_CODE)
+  );
+}
 
 export interface LlmProviderMeta {
   id: LlmProviderId;
@@ -134,6 +170,20 @@ export const LLM_PROVIDERS: readonly LlmProviderMeta[] = [
     supportsVision: true,
     description: 'Server-proxied Mistral API with Pixtral multimodal vision models.',
   },
+  {
+    id: 'local',
+    name: 'Local (Ollama / LM Studio)',
+    envVarName: 'LOCAL_LLM_BASE_URL',
+    endpointLabel: '/api/llm/complete (Local OpenAI-compatible)',
+    endpointUrl: 'http://localhost:11434/v1/chat/completions',
+    consoleUrl: 'https://ollama.com',
+    defaultModel: 'llama3.2',
+    models: [],
+    keyPlaceholder: 'No API key required',
+    supportsVision: true,
+    description:
+      'Optional local LLM inference via Ollama or LM Studio using the OpenAI-compatible /v1/chat/completions API.',
+  },
 ] as const;
 
 export const NON_VISION_MODEL_WARNING =
@@ -219,6 +269,31 @@ export function resolveOpenAiChatCompletionsUrl(baseUrl: string): string {
   const clean = normalizeBaseUrl(baseUrl);
   if (/\/chat\/completions$/i.test(clean)) return clean;
   return `${clean}/chat/completions`;
+}
+
+/**
+ * Resolves the OpenAI-compatible `/v1/chat/completions` endpoint for a Local AI server
+ * (Ollama or LM Studio), defaulting to `http://localhost:11434/v1/chat/completions`.
+ */
+export function resolveLocalChatCompletionsUrl(baseUrl?: string): string {
+  const clean = normalizeBaseUrl(baseUrl?.trim() || DEFAULT_LOCAL_LLM_BASE_URL);
+  if (/\/chat\/completions$/i.test(clean)) return clean;
+  if (/\/v1$/i.test(clean)) return `${clean}/chat/completions`;
+  return `${clean}/v1/chat/completions`;
+}
+
+/**
+ * Resolves the Ollama `/api/tags` endpoint URL from a configured local baseUrl
+ * (defaults to `http://localhost:11434/api/tags`).
+ */
+export function resolveLocalTagsUrl(baseUrl?: string): string {
+  const raw = (baseUrl?.trim() || DEFAULT_LOCAL_LLM_BASE_URL).replace(/\/+$/, '');
+  try {
+    const parsed = new URL(raw);
+    return `${parsed.origin}/api/tags`;
+  } catch {
+    return 'http://localhost:11434/api/tags';
+  }
 }
 
 /**
@@ -316,7 +391,7 @@ export function parseAvailableModelsResponse(
  * DeepSeek, Mistral, or any custom OpenAI-compatible provider baseUrl (e.g., Ollama, LM Studio, Groq).
  */
 export function buildOpenAiCompatibleRequest(params: {
-  provider: 'openai' | 'openrouter' | 'deepseek' | 'mistral';
+  provider: 'openai' | 'openrouter' | 'deepseek' | 'mistral' | 'local';
   apiKey: string;
   model: string;
   promptText: string;
@@ -336,25 +411,32 @@ export function buildOpenAiCompatibleRequest(params: {
     baseUrl,
   } = params;
   const meta = getProviderMeta(provider);
-  const url = baseUrl?.trim()
-    ? resolveOpenAiChatCompletionsUrl(baseUrl)
-    : meta.endpointUrl!;
+  const url =
+    provider === 'local'
+      ? resolveLocalChatCompletionsUrl(baseUrl || DEFAULT_LOCAL_LLM_BASE_URL)
+      : baseUrl?.trim()
+        ? resolveOpenAiChatCompletionsUrl(baseUrl)
+        : meta.endpointUrl!;
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
-  if (apiKey.trim()) {
+  if (provider !== 'local' && apiKey.trim()) {
     headers.Authorization = `Bearer ${apiKey.trim()}`;
   }
 
-  if (provider === 'openrouter' || url.toLowerCase().includes('openrouter.ai')) {
+  if (
+    provider !== 'local' &&
+    (provider === 'openrouter' || url.toLowerCase().includes('openrouter.ai'))
+  ) {
     if (origin) {
       headers['HTTP-Referer'] = origin;
     }
     headers['X-Title'] = 'Traceboard Image OSINT Canvas';
   }
 
-  const supportsVision = baseUrl?.trim() ? true : meta.supportsVision;
+  const supportsVision =
+    provider === 'local' || baseUrl?.trim() ? true : meta.supportsVision;
 
   let content: string | OpenAiContentPart[];
   if (images.length > 0 && supportsVision) {
@@ -623,31 +705,45 @@ export function buildLlmProxyRequest(params: {
 }): LlmProxyRequestSpec {
   const globalSettings = readGlobalSettings();
   const activeCustom = getActiveCustomProvider(globalSettings);
+  const resolvedProvider = params.provider ?? globalSettings.provider;
+  const isLocalProvider = resolvedProvider === 'local';
 
-  const resolvedBaseUrl =
-    params.baseUrl !== undefined
+  const resolvedBaseUrl = isLocalProvider
+    ? normalizeBaseUrl(
+        params.baseUrl?.trim() ||
+          globalSettings.localBaseUrl ||
+          globalSettings.baseUrl ||
+          DEFAULT_LOCAL_LLM_BASE_URL,
+      )
+    : params.baseUrl !== undefined
       ? normalizeBaseUrl(params.baseUrl)
       : activeCustom?.baseUrl || globalSettings.baseUrl || '';
-  const resolvedProviderType: CustomProviderType | undefined =
-    params.providerType ??
-    (resolvedBaseUrl
-      ? activeCustom?.providerType || globalSettings.providerType || 'openai'
-      : undefined);
+  const resolvedProviderType: CustomProviderType | undefined = isLocalProvider
+    ? undefined
+    : params.providerType ??
+      (resolvedBaseUrl
+        ? activeCustom?.providerType || globalSettings.providerType || 'openai'
+        : undefined);
 
-  const resolvedProvider = params.provider ?? globalSettings.provider;
   const rawModel =
-    params.model ?? activeCustom?.model ?? globalSettings.model ?? '';
-  const resolvedModel = resolvedBaseUrl
-    ? rawModel.trim() || getProviderMeta(resolvedProvider).defaultModel
-    : normalizeProviderModel(resolvedProvider, rawModel);
+    params.model ??
+    (isLocalProvider
+      ? globalSettings.providerConfigs.local?.model || globalSettings.model
+      : activeCustom?.model ?? globalSettings.model) ??
+    '';
+  const resolvedModel =
+    isLocalProvider || resolvedBaseUrl
+      ? rawModel.trim() || getProviderMeta(resolvedProvider).defaultModel
+      : normalizeProviderModel(resolvedProvider, rawModel);
 
-  const resolvedApiKey =
-    params.apiKey?.trim() ||
-    (resolvedBaseUrl ? activeCustom?.apiKey?.trim() || '' : '') ||
-    getGlobalApiKey(resolvedProvider);
+  const resolvedApiKey = isLocalProvider
+    ? ''
+    : params.apiKey?.trim() ||
+      (resolvedBaseUrl ? activeCustom?.apiKey?.trim() || '' : '') ||
+      getGlobalApiKey(resolvedProvider);
 
   return {
-    url: '/api/llm/generate',
+    url: isLocalProvider ? '/api/llm/complete' : '/api/llm/generate',
     headers: {
       'Content-Type': 'application/json',
       ...(resolvedApiKey ? { 'x-api-key': resolvedApiKey } : {}),
@@ -751,8 +847,107 @@ export async function fetchProviderModels(params: {
 }
 
 /**
- * Executes a multimodal OSINT inspection request via the backend API proxy layer (`/api/llm/generate`).
- * Pulls the active custom provider (`baseUrl`, `apiKey`, `providerType`, `model`) from global localStorage settings.
+ * Checks local Ollama / LM Studio availability via `GET /api/local/status`
+ * (which pings `http://localhost:11434/api/tags` by default) and returns installed models.
+ * Shows a toast notification when the local AI server cannot be reached.
+ */
+export async function fetchLocalModels(params?: {
+  baseUrl?: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): Promise<{
+  models: AvailableModelOption[];
+  baseUrl: string;
+  endpoint: string;
+}> {
+  const cleanBaseUrl = normalizeBaseUrl(
+    params?.baseUrl?.trim() || DEFAULT_LOCAL_LLM_BASE_URL,
+  );
+  const fetchFn = params?.fetchImpl ?? fetch;
+  const timeoutMs = params?.timeoutMs ?? 8_000;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  const statusUrl =
+    cleanBaseUrl && cleanBaseUrl !== DEFAULT_LOCAL_LLM_BASE_URL
+      ? `/api/local/status?baseUrl=${encodeURIComponent(cleanBaseUrl)}`
+      : '/api/local/status';
+
+  let res: Response;
+  try {
+    res = await fetchFn(statusUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+  } catch {
+    showToast(LOCAL_AI_CONNECTION_ERROR_MESSAGE, 'error');
+    throw new LocalAiConnectionError(LOCAL_AI_CONNECTION_ERROR_MESSAGE);
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const rawText = await res.text().catch(() => '');
+  let json: {
+    ok?: boolean;
+    models?: unknown;
+    baseUrl?: unknown;
+    endpoint?: unknown;
+    error?: unknown;
+    code?: unknown;
+  } | null = null;
+  if (rawText) {
+    try {
+      json = JSON.parse(rawText) as {
+        ok?: boolean;
+        models?: unknown;
+        baseUrl?: unknown;
+        endpoint?: unknown;
+        error?: unknown;
+        code?: unknown;
+      };
+    } catch {
+      json = null;
+    }
+  }
+
+  if (!res.ok) {
+    const isConnectionFailure =
+      json?.code === LOCAL_AI_CONNECTION_ERROR_CODE ||
+      res.status === 502 ||
+      res.status === 503 ||
+      res.status === 504;
+    if (isConnectionFailure) {
+      showToast(LOCAL_AI_CONNECTION_ERROR_MESSAGE, 'error');
+      throw new LocalAiConnectionError(
+        LOCAL_AI_CONNECTION_ERROR_MESSAGE,
+        res.status,
+      );
+    }
+    const errMsg =
+      (json && readApiErrorMessage(json, res.status)) ||
+      `Failed to query local models (HTTP ${res.status}).`;
+    throw new Error(errMsg);
+  }
+
+  const models = parseAvailableModelsResponse(json?.models ?? json);
+  return {
+    models,
+    baseUrl:
+      typeof json?.baseUrl === 'string' && json.baseUrl.trim()
+        ? json.baseUrl.trim()
+        : cleanBaseUrl,
+    endpoint:
+      typeof json?.endpoint === 'string' && json.endpoint.trim()
+        ? json.endpoint.trim()
+        : resolveLocalTagsUrl(cleanBaseUrl),
+  };
+}
+
+/**
+ * Executes a multimodal OSINT inspection request via the backend API proxy layer
+ * (`/api/llm/generate` for cloud/custom providers, `/api/llm/complete` for Local AI).
+ * Pulls the active provider (`baseUrl`, `apiKey`, `providerType`, `model`) from global localStorage settings.
  */
 export async function runMultiProviderAnalysis(params: {
   provider?: LlmProviderId;
@@ -769,39 +964,58 @@ export async function runMultiProviderAnalysis(params: {
   const globalSettings = readGlobalSettings();
   const activeCustom = getActiveCustomProvider(globalSettings);
   const provider = params.provider ?? globalSettings.provider;
+  const isLocalProvider = provider === 'local';
   const meta = getProviderMeta(provider);
-  const resolvedBaseUrl =
-    params.baseUrl !== undefined
+  const resolvedBaseUrl = isLocalProvider
+    ? normalizeBaseUrl(
+        params.baseUrl?.trim() ||
+          globalSettings.localBaseUrl ||
+          globalSettings.baseUrl ||
+          DEFAULT_LOCAL_LLM_BASE_URL,
+      )
+    : params.baseUrl !== undefined
       ? normalizeBaseUrl(params.baseUrl)
       : activeCustom?.baseUrl || globalSettings.baseUrl || '';
-  const resolvedProviderType: CustomProviderType | undefined =
-    params.providerType ??
-    (resolvedBaseUrl
-      ? activeCustom?.providerType || globalSettings.providerType || 'openai'
-      : undefined);
+  const resolvedProviderType: CustomProviderType | undefined = isLocalProvider
+    ? undefined
+    : params.providerType ??
+      (resolvedBaseUrl
+        ? activeCustom?.providerType || globalSettings.providerType || 'openai'
+        : undefined);
 
   const rawModel =
-    params.model ?? activeCustom?.model ?? globalSettings.model ?? '';
-  const model = resolvedBaseUrl
-    ? rawModel.trim() || meta.defaultModel
-    : normalizeProviderModel(provider, rawModel);
-  const resolvedApiKey =
-    params.apiKey?.trim() ||
-    (resolvedBaseUrl ? activeCustom?.apiKey?.trim() || '' : '') ||
-    getGlobalApiKey(provider);
+    params.model ??
+    (isLocalProvider
+      ? globalSettings.providerConfigs.local?.model || globalSettings.model
+      : activeCustom?.model ?? globalSettings.model) ??
+    '';
+  const model =
+    isLocalProvider || resolvedBaseUrl
+      ? rawModel.trim() || meta.defaultModel
+      : normalizeProviderModel(provider, rawModel);
+  const resolvedApiKey = isLocalProvider
+    ? ''
+    : params.apiKey?.trim() ||
+      (resolvedBaseUrl ? activeCustom?.apiKey?.trim() || '' : '') ||
+      getGlobalApiKey(provider);
 
-  const displayName = activeCustom?.name || meta.name;
+  const displayName = isLocalProvider
+    ? meta.name
+    : activeCustom?.name || meta.name;
 
   if (
     params.images.length > 0 &&
-    !isVisionCapableModel(resolvedBaseUrl ? 'openai' : provider, model)
+    !isVisionCapableModel(
+      isLocalProvider || resolvedBaseUrl ? 'openai' : provider,
+      model,
+    )
   ) {
     throw new Error(NON_VISION_MODEL_WARNING);
   }
 
   const spec = buildLlmProxyRequest({
     provider,
-    apiKey: resolvedApiKey || undefined,
+    apiKey: isLocalProvider ? undefined : resolvedApiKey || undefined,
     model,
     baseUrl: resolvedBaseUrl || undefined,
     providerType: resolvedProviderType,
@@ -824,6 +1038,10 @@ export async function runMultiProviderAnalysis(params: {
       signal: controller.signal,
     });
   } catch (error) {
+    if (isLocalProvider) {
+      showToast(LOCAL_AI_CONNECTION_ERROR_MESSAGE, 'error');
+      throw new LocalAiConnectionError(LOCAL_AI_CONNECTION_ERROR_MESSAGE);
+    }
     const isAbort = error instanceof Error && error.name === 'AbortError';
     if (isAbort) {
       throw new Error(
@@ -860,6 +1078,19 @@ export async function runMultiProviderAnalysis(params: {
   }
 
   if (!res.ok) {
+    if (
+      isLocalProvider &&
+      (json?.code === LOCAL_AI_CONNECTION_ERROR_CODE ||
+        res.status === 502 ||
+        res.status === 503 ||
+        res.status === 504)
+    ) {
+      showToast(LOCAL_AI_CONNECTION_ERROR_MESSAGE, 'error');
+      throw new LocalAiConnectionError(
+        LOCAL_AI_CONNECTION_ERROR_MESSAGE,
+        res.status,
+      );
+    }
     const errMsg =
       (json && readApiErrorMessage(json, res.status)) ||
       (rawText.trim() && !rawText.trim().startsWith('<')

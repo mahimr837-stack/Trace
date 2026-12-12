@@ -5,15 +5,32 @@ import {
   buildGeminiServerRequest,
   buildLlmProxyRequest,
   buildOpenAiCompatibleRequest,
+  DEFAULT_LOCAL_LLM_BASE_URL,
   extractAnthropicResponseText,
   extractOpenAiResponseText,
+  fetchLocalModels,
+  isLocalAiConnectionError,
   LLM_PROVIDERS,
+  LOCAL_AI_CONNECTION_ERROR_CODE,
+  LOCAL_AI_CONNECTION_ERROR_MESSAGE,
+  resolveLocalChatCompletionsUrl,
+  resolveLocalTagsUrl,
+  runMultiProviderAnalysis,
 } from './llmProviders';
+import { clearAllToasts, getActiveToasts } from './toast';
 
-test('lists all six expected LLM providers with server environment variable names', () => {
+test('lists all seven expected LLM providers (six cloud + optional local) with server environment variable names', () => {
   assert.deepEqual(
     LLM_PROVIDERS.map((p) => p.name),
-    ['Anthropic', 'OpenAI', 'OpenRouter', 'Google', 'DeepSeek', 'Mistral'],
+    [
+      'Anthropic',
+      'OpenAI',
+      'OpenRouter',
+      'Google',
+      'DeepSeek',
+      'Mistral',
+      'Local (Ollama / LM Studio)',
+    ],
   );
   assert.deepEqual(
     LLM_PROVIDERS.map((p) => p.envVarName),
@@ -24,6 +41,7 @@ test('lists all six expected LLM providers with server environment variable name
       'GEMINI_API_KEY',
       'DEEPSEEK_API_KEY',
       'MISTRAL_API_KEY',
+      'LOCAL_LLM_BASE_URL',
     ],
   );
   for (const provider of LLM_PROVIDERS) {
@@ -166,4 +184,156 @@ test('includes optional systemPrompt across OpenAI-compatible and Anthropic requ
     systemPrompt: 'You are an elite OSINT investigator.',
   });
   assert.equal(anthropicWithSystem.body.system, 'You are an elite OSINT investigator.');
+});
+
+test('builds Local AI OpenAI /v1/chat/completions payload without Authorization header and resolves Ollama tags URL', () => {
+  assert.equal(
+    resolveLocalChatCompletionsUrl(DEFAULT_LOCAL_LLM_BASE_URL),
+    'http://localhost:11434/v1/chat/completions',
+  );
+  assert.equal(
+    resolveLocalChatCompletionsUrl('http://localhost:11434'),
+    'http://localhost:11434/v1/chat/completions',
+  );
+  assert.equal(
+    resolveLocalChatCompletionsUrl('http://localhost:1234/v1/'),
+    'http://localhost:1234/v1/chat/completions',
+  );
+  assert.equal(
+    resolveLocalTagsUrl('http://localhost:11434/v1'),
+    'http://localhost:11434/api/tags',
+  );
+  assert.equal(
+    resolveLocalTagsUrl('http://127.0.0.1:1234/v1'),
+    'http://127.0.0.1:1234/api/tags',
+  );
+
+  // Even if an apiKey is accidentally passed, Local AI strips Authorization completely
+  const localSpec = buildOpenAiCompatibleRequest({
+    provider: 'local',
+    apiKey: 'should-be-stripped',
+    model: 'llama3.2:latest',
+    promptText: 'Summarize passive DNS hits.',
+    images: [],
+    systemPrompt: 'You are an OSINT analyst.',
+    baseUrl: 'http://localhost:11434/v1',
+  });
+  assert.equal(localSpec.url, 'http://localhost:11434/v1/chat/completions');
+  assert.equal('Authorization' in localSpec.headers, false);
+  assert.deepEqual(localSpec.body, {
+    model: 'llama3.2:latest',
+    messages: [
+      { role: 'system', content: 'You are an OSINT analyst.' },
+      { role: 'user', content: 'Summarize passive DNS hits.' },
+    ],
+  });
+
+  // Proxy request routes local provider through /api/llm/complete with no x-api-key header
+  const localProxySpec = buildLlmProxyRequest({
+    provider: 'local',
+    apiKey: 'should-not-forward',
+    model: 'llama3.2:latest',
+    baseUrl: 'http://localhost:11434/v1',
+    promptText: 'Analyze target.',
+    images: [],
+  });
+  assert.equal(localProxySpec.url, '/api/llm/complete');
+  assert.equal('x-api-key' in localProxySpec.headers, false);
+  assert.equal('apiKey' in localProxySpec.body, false);
+  assert.equal(localProxySpec.body.provider, 'local');
+  assert.equal(localProxySpec.body.baseUrl, 'http://localhost:11434/v1');
+  assert.equal(localProxySpec.body.model, 'llama3.2:latest');
+});
+
+test('fetchLocalModels and runMultiProviderAnalysis emit toast on Local AI connection errors', async () => {
+  clearAllToasts();
+
+  const okLocalModels = await fetchLocalModels({
+    baseUrl: 'http://localhost:11434/v1',
+    fetchImpl: (async (url: string | URL | Request) => {
+      assert.equal(String(url), '/api/local/status');
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          baseUrl: 'http://localhost:11434/v1',
+          endpoint: 'http://localhost:11434/api/tags',
+          models: [
+            { id: 'llama3.2:latest', name: 'llama3.2:latest' },
+            { id: 'qwen2.5:14b', name: 'qwen2.5:14b' },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch,
+  });
+  assert.equal(okLocalModels.models.length, 2);
+  assert.equal(getActiveToasts().length, 0);
+
+  // Unreachable local server triggers exact toast message
+  await assert.rejects(
+    () =>
+      fetchLocalModels({
+        baseUrl: 'http://localhost:11434/v1',
+        fetchImpl: (async () =>
+          new Response(
+            JSON.stringify({
+              ok: false,
+              error: 'Ollama not detected on localhost:11434',
+              code: LOCAL_AI_CONNECTION_ERROR_CODE,
+            }),
+            { status: 503, headers: { 'Content-Type': 'application/json' } },
+          )) as typeof fetch,
+      }),
+    (err: unknown) => {
+      assert.equal(isLocalAiConnectionError(err), true);
+      assert.equal((err as Error).message, LOCAL_AI_CONNECTION_ERROR_MESSAGE);
+      return true;
+    },
+  );
+  assert.equal(
+    getActiveToasts().some(
+      (t) =>
+        t.variant === 'error' &&
+        t.message === LOCAL_AI_CONNECTION_ERROR_MESSAGE,
+    ),
+    true,
+  );
+
+  clearAllToasts();
+
+  // runMultiProviderAnalysis with local provider emits toast on 503 LOCAL_AI_UNREACHABLE
+  await assert.rejects(
+    () =>
+      runMultiProviderAnalysis({
+        provider: 'local',
+        model: 'llama3.2',
+        baseUrl: 'http://localhost:11434/v1',
+        promptText: 'Test local completion.',
+        images: [],
+        fetchImpl: (async (url: string | URL | Request) => {
+          assert.equal(String(url), '/api/llm/complete');
+          return new Response(
+            JSON.stringify({
+              error: LOCAL_AI_CONNECTION_ERROR_MESSAGE,
+              code: LOCAL_AI_CONNECTION_ERROR_CODE,
+            }),
+            { status: 503, headers: { 'Content-Type': 'application/json' } },
+          );
+        }) as typeof fetch,
+      }),
+    (err: unknown) => {
+      assert.equal(isLocalAiConnectionError(err), true);
+      assert.equal((err as Error).message, LOCAL_AI_CONNECTION_ERROR_MESSAGE);
+      return true;
+    },
+  );
+  assert.equal(
+    getActiveToasts().some(
+      (t) =>
+        t.variant === 'error' &&
+        t.message === LOCAL_AI_CONNECTION_ERROR_MESSAGE,
+    ),
+    true,
+  );
+  clearAllToasts();
 });

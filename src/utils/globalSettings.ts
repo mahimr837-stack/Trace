@@ -1,4 +1,5 @@
 import {
+  DEFAULT_LOCAL_LLM_BASE_URL,
   getProviderMeta,
   LLM_PROVIDERS,
   normalizeProviderModel,
@@ -9,6 +10,7 @@ export const GLOBAL_SETTINGS_STORAGE_KEY = 'traceboard_global_settings';
 export const GLOBAL_PROVIDER_STORAGE_KEY = 'traceboard_provider';
 export const GLOBAL_API_KEY_STORAGE_KEY = 'traceboard_api_key';
 export const GLOBAL_MODEL_STORAGE_KEY = 'traceboard_model';
+export const GLOBAL_LOCAL_BASE_URL_STORAGE_KEY = 'traceboard_local_base_url';
 export const GLOBAL_SHODAN_KEY_STORAGE_KEY = 'traceboard_shodan_api_key';
 export const GLOBAL_VT_KEY_STORAGE_KEY = 'traceboard_virustotal_api_key';
 export const GLOBAL_INTELX_KEY_STORAGE_KEY = 'traceboard_intelx_api_key';
@@ -79,6 +81,7 @@ export interface GlobalSettingsState {
   apiKey: string;
   model: string;
   baseUrl: string;
+  localBaseUrl: string;
   providerType: CustomProviderType;
   shodanApiKey: string;
   virusTotalKey: string;
@@ -196,6 +199,7 @@ export function readGlobalSettings(): GlobalSettingsState {
       apiKey: '',
       model: defaultMeta.defaultModel,
       baseUrl: '',
+      localBaseUrl: DEFAULT_LOCAL_LLM_BASE_URL,
       providerType: 'openai',
       shodanApiKey: '',
       virusTotalKey: '',
@@ -214,6 +218,7 @@ export function readGlobalSettings(): GlobalSettingsState {
   let activeApiKey = '';
   let activeModel = defaultMeta.defaultModel;
   let activeBaseUrl = '';
+  let localBaseUrl = DEFAULT_LOCAL_LLM_BASE_URL;
   let activeProviderType: CustomProviderType = 'openai';
   let shodanApiKey = '';
   let virusTotalKey = '';
@@ -302,12 +307,15 @@ export function readGlobalSettings(): GlobalSettingsState {
         if (typeof parsed.baseUrl === 'string') {
           activeBaseUrl = normalizeBaseUrl(parsed.baseUrl);
         }
+        if (typeof parsed.localBaseUrl === 'string' && parsed.localBaseUrl.trim()) {
+          localBaseUrl = normalizeBaseUrl(parsed.localBaseUrl);
+        }
         if (isValidCustomProviderType(parsed.providerType)) {
           activeProviderType = parsed.providerType;
         }
 
         providerConfigs[activeProvider] = {
-          apiKey: activeApiKey,
+          apiKey: activeProvider === 'local' ? '' : activeApiKey,
           model: activeModel,
         };
       }
@@ -355,6 +363,14 @@ export function readGlobalSettings(): GlobalSettingsState {
         ...providerConfigs[activeProvider],
         model: activeModel,
       };
+    }
+    const directLocalBaseUrl = storage.getItem(GLOBAL_LOCAL_BASE_URL_STORAGE_KEY);
+    if (
+      typeof directLocalBaseUrl === 'string' &&
+      directLocalBaseUrl.trim() &&
+      localBaseUrl === DEFAULT_LOCAL_LLM_BASE_URL
+    ) {
+      localBaseUrl = normalizeBaseUrl(directLocalBaseUrl);
     }
     const directShodanKey = storage.getItem(GLOBAL_SHODAN_KEY_STORAGE_KEY);
     if (
@@ -437,6 +453,11 @@ export function readGlobalSettings(): GlobalSettingsState {
     activeProviderType = matchedCustom.providerType;
   } else {
     activeCustomProviderId = null;
+    if (activeProvider === 'local') {
+      activeApiKey = '';
+      activeBaseUrl = activeBaseUrl || localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL;
+      localBaseUrl = activeBaseUrl;
+    }
   }
 
   return {
@@ -444,6 +465,7 @@ export function readGlobalSettings(): GlobalSettingsState {
     apiKey: activeApiKey,
     model: activeModel,
     baseUrl: activeBaseUrl,
+    localBaseUrl,
     providerType: activeProviderType,
     shodanApiKey,
     virusTotalKey,
@@ -466,6 +488,10 @@ function persistGlobalSettingsState(nextState: GlobalSettingsState): void {
     storage.setItem(GLOBAL_PROVIDER_STORAGE_KEY, nextState.provider);
     storage.setItem(GLOBAL_API_KEY_STORAGE_KEY, nextState.apiKey);
     storage.setItem(GLOBAL_MODEL_STORAGE_KEY, nextState.model);
+    storage.setItem(
+      GLOBAL_LOCAL_BASE_URL_STORAGE_KEY,
+      nextState.localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL,
+    );
     storage.setItem(GLOBAL_SHODAN_KEY_STORAGE_KEY, nextState.shodanApiKey);
     storage.setItem(GLOBAL_VT_KEY_STORAGE_KEY, nextState.virusTotalKey);
     storage.setItem(GLOBAL_INTELX_KEY_STORAGE_KEY, nextState.intelXKey);
@@ -583,6 +609,7 @@ export function saveCustomProviders(input: {
     apiKey: nextApiKey,
     model: nextModel,
     baseUrl: nextBaseUrl,
+    localBaseUrl: current.localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL,
     providerType: nextProviderType,
     shodanApiKey,
     virusTotalKey,
@@ -608,6 +635,7 @@ export function saveGlobalSettings(input: {
   apiKey: string;
   model?: string;
   baseUrl?: string;
+  localBaseUrl?: string;
   providerType?: CustomProviderType;
   shodanApiKey?: string;
   virusTotalKey?: string;
@@ -625,7 +653,12 @@ export function saveGlobalSettings(input: {
     ? input.provider
     : current.provider;
   const meta = getProviderMeta(provider);
-  const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
+  const apiKey =
+    provider === 'local'
+      ? ''
+      : typeof input.apiKey === 'string'
+        ? input.apiKey.trim()
+        : '';
   const model =
     typeof input.model === 'string' && input.model.trim()
       ? input.model.trim()
@@ -668,16 +701,29 @@ export function saveGlobalSettings(input: {
   const activeCustomProviderId =
     input.activeCustomProviderId !== undefined
       ? input.activeCustomProviderId
-      : input.baseUrl !== undefined
-        ? current.activeCustomProviderId
-        : null;
+      : provider === 'local'
+        ? null
+        : input.baseUrl !== undefined
+          ? current.activeCustomProviderId
+          : null;
+
+  const localBaseUrl =
+    typeof input.localBaseUrl === 'string' && input.localBaseUrl.trim()
+      ? normalizeBaseUrl(input.localBaseUrl)
+      : provider === 'local' &&
+          typeof input.baseUrl === 'string' &&
+          input.baseUrl.trim()
+        ? normalizeBaseUrl(input.baseUrl)
+        : current.localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL;
 
   const baseUrl =
-    typeof input.baseUrl === 'string'
-      ? normalizeBaseUrl(input.baseUrl)
-      : activeCustomProviderId
-        ? current.baseUrl
-        : '';
+    provider === 'local'
+      ? localBaseUrl
+      : typeof input.baseUrl === 'string'
+        ? normalizeBaseUrl(input.baseUrl)
+        : activeCustomProviderId
+          ? current.baseUrl
+          : '';
   const providerType: CustomProviderType = isValidCustomProviderType(
     input.providerType,
   )
@@ -700,6 +746,7 @@ export function saveGlobalSettings(input: {
     apiKey,
     model,
     baseUrl,
+    localBaseUrl,
     providerType,
     shodanApiKey,
     virusTotalKey,
@@ -779,6 +826,7 @@ export function saveGlobalOsintApiKeys(keys: {
     apiKey: current.apiKey,
     model: current.model,
     baseUrl: current.baseUrl,
+    localBaseUrl: current.localBaseUrl,
     providerType: current.providerType,
     shodanApiKey:
       keys.shodanApiKey !== undefined

@@ -135,6 +135,7 @@ import { TelegramGlobalNode } from './components/nodes/TelegramGlobalNode';
 import { OverpassNode } from './components/nodes/OverpassNode';
 import { Dashboard } from './components/Dashboard';
 import { GlobalSettingsModal } from './components/GlobalSettingsModal';
+import { ToastContainer } from './components/ToastContainer';
 import { RedBezierEdge } from './components/edges/RedBezierEdge';
 import {
   flushCanvasOnVisibilityHidden,
@@ -1601,7 +1602,12 @@ export default function App() {
   }, []);
 
   if (currentView === 'dashboard') {
-    return <Dashboard onSelectProject={handleSelectProject} />;
+    return (
+      <>
+        <Dashboard onSelectProject={handleSelectProject} />
+        <ToastContainer />
+      </>
+    );
   }
 
   return (
@@ -1610,6 +1616,7 @@ export default function App() {
         projectId={projectId ?? currentProjectId}
         onBackToDashboard={handleBackToDashboard}
       />
+      <ToastContainer />
     </ReactFlowProvider>
   );
 }

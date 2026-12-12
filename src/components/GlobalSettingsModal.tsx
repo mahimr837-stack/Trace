@@ -20,14 +20,22 @@ import {
   normalizeBaseUrl,
   readGlobalSettings,
   saveCustomProviders,
+  saveGlobalSettings,
   type AvailableModelOption,
   type CustomProviderConfig,
   type CustomProviderType,
+  type ProviderConfigEntry,
 } from '../utils/globalSettings';
 import {
+  DEFAULT_LOCAL_LLM_BASE_URL,
+  fetchLocalModels,
   fetchProviderModels,
+  getProviderMeta,
   isVisionCapableModel,
+  LLM_PROVIDERS,
+  LOCAL_AI_DISCLAIMER,
   NON_VISION_MODEL_WARNING,
+  type LlmProviderId,
 } from '../utils/llmProviders';
 
 export interface GlobalSettingsModalProps {
@@ -69,14 +77,38 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
 
   const initialGlobal = readGlobalSettings();
   const [activeTab, setActiveTab] = useState<SettingsTab>('providers');
+  const [selectedProvider, setSelectedProvider] = useState<LlmProviderId>(
+    () => initialGlobal.provider,
+  );
+  const [builtInConfigs, setBuiltInConfigs] = useState<
+    Record<LlmProviderId, ProviderConfigEntry>
+  >(() => ({
+    ...initialGlobal.providerConfigs,
+    [initialGlobal.provider]: {
+      apiKey:
+        initialGlobal.provider === 'local'
+          ? ''
+          : initialGlobal.providerConfigs[initialGlobal.provider]?.apiKey ||
+            initialGlobal.apiKey,
+      model:
+        initialGlobal.providerConfigs[initialGlobal.provider]?.model ||
+        initialGlobal.model,
+    },
+  }));
+  const [localBaseUrl, setLocalBaseUrl] = useState<string>(
+    () => initialGlobal.localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL,
+  );
+  const [showBuiltInApiKey, setShowBuiltInApiKey] = useState(false);
+  const [localModels, setLocalModels] = useState<AvailableModelOption[]>([]);
+  const [isFetchingLocalModels, setIsFetchingLocalModels] = useState(false);
+  const [localModelsError, setLocalModelsError] = useState<string | null>(null);
+  const [localStatusNote, setLocalStatusNote] = useState<string | null>(null);
+
   const [providers, setProviders] = useState<CustomProviderConfig[]>(
     () => initialGlobal.customProviders,
   );
   const [activeProviderId, setActiveProviderId] = useState<string | null>(
-    () =>
-      initialGlobal.activeCustomProviderId ??
-      initialGlobal.customProviders[0]?.id ??
-      null,
+    () => initialGlobal.activeCustomProviderId ?? null,
   );
   const [apiKeysDraft, setApiKeysDraft] = useState<ApiKeysDraft>({
     shodanApiKey: initialGlobal.shodanApiKey,
@@ -98,9 +130,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
     telegramSession: false,
   });
 
-  const [isFormOpen, setIsFormOpen] = useState<boolean>(
-    () => initialGlobal.customProviders.length === 0,
-  );
+  const [isFormOpen, setIsFormOpen] = useState<boolean>(false);
   const [formState, setFormState] = useState<ProviderFormState>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -115,6 +145,16 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
     () => providers.find((p) => p.id === activeProviderId) ?? null,
     [activeProviderId, providers],
   );
+
+  const builtInMeta = useMemo(
+    () => getProviderMeta(selectedProvider),
+    [selectedProvider],
+  );
+  const currentBuiltInConfig = builtInConfigs[selectedProvider] ?? {
+    apiKey: '',
+    model: builtInMeta.defaultModel,
+  };
+  const isLocalSelected = !activeProvider && selectedProvider === 'local';
 
   const configuredKeyCount = useMemo(
     () =>
@@ -151,11 +191,111 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
         provider: saved.provider,
         apiKey: saved.apiKey,
         model: saved.model,
+        baseUrl: saved.baseUrl,
+        localBaseUrl: saved.localBaseUrl,
+        activeCustomProviderId: saved.activeCustomProviderId,
       });
       setShodanApiKey(saved.shodanApiKey);
     },
     [setModelConfig, setShodanApiKey],
   );
+
+  const syncBuiltInToStoreAndStorage = useCallback(
+    (
+      nextProvider: LlmProviderId,
+      nextBuiltInConfigs: Record<LlmProviderId, ProviderConfigEntry>,
+      nextLocalBaseUrl: string,
+      nextApiKeys: ApiKeysDraft,
+      nextCustomProviders: CustomProviderConfig[] = providers,
+    ) => {
+      const meta = getProviderMeta(nextProvider);
+      const entry = nextBuiltInConfigs[nextProvider] ?? {
+        apiKey: '',
+        model: meta.defaultModel,
+      };
+      const cleanLocalUrl =
+        normalizeBaseUrl(nextLocalBaseUrl) || DEFAULT_LOCAL_LLM_BASE_URL;
+      const saved = saveGlobalSettings({
+        provider: nextProvider,
+        apiKey: nextProvider === 'local' ? '' : entry.apiKey,
+        model: entry.model.trim() || meta.defaultModel,
+        baseUrl: nextProvider === 'local' ? cleanLocalUrl : '',
+        localBaseUrl: cleanLocalUrl,
+        providerConfigs: nextBuiltInConfigs,
+        customProviders: nextCustomProviders,
+        activeCustomProviderId: null,
+        shodanApiKey: nextApiKeys.shodanApiKey,
+        virusTotalKey: nextApiKeys.virusTotalKey,
+        intelXKey: nextApiKeys.intelXKey,
+        githubToken: nextApiKeys.githubToken,
+        telegramApiId: nextApiKeys.telegramApiId,
+        telegramApiHash: nextApiKeys.telegramApiHash,
+        telegramSession: nextApiKeys.telegramSession,
+      });
+      setModelConfig({
+        provider: saved.provider,
+        apiKey: saved.apiKey,
+        model: saved.model,
+        baseUrl: saved.baseUrl,
+        localBaseUrl: saved.localBaseUrl,
+        activeCustomProviderId: null,
+      });
+      setShodanApiKey(saved.shodanApiKey);
+    },
+    [providers, setModelConfig, setShodanApiKey],
+  );
+
+  const handleFetchLocalModels = useCallback(async () => {
+    setIsFetchingLocalModels(true);
+    setLocalModelsError(null);
+    setLocalStatusNote(null);
+    try {
+      const result = await fetchLocalModels({
+        baseUrl: localBaseUrl.trim() || DEFAULT_LOCAL_LLM_BASE_URL,
+      });
+      setLocalModels(result.models);
+      if (result.models.length > 0) {
+        setLocalStatusNote(
+          `Connected (${result.models.length} model${result.models.length === 1 ? '' : 's'} found)`,
+        );
+        const currentLocalModel = builtInConfigs.local?.model?.trim() || '';
+        const hasMatch = result.models.some((m) => m.id === currentLocalModel);
+        if (!currentLocalModel || !hasMatch) {
+          const firstModelId = result.models[0].id;
+          const nextConfigs: Record<LlmProviderId, ProviderConfigEntry> = {
+            ...builtInConfigs,
+            local: {
+              apiKey: '',
+              model: firstModelId,
+            },
+          };
+          setBuiltInConfigs(nextConfigs);
+          syncBuiltInToStoreAndStorage(
+            'local',
+            nextConfigs,
+            localBaseUrl,
+            apiKeysDraft,
+          );
+        }
+      } else {
+        setLocalStatusNote('Connected, but no installed local models were returned.');
+      }
+    } catch (error) {
+      setLocalModels([]);
+      setLocalModelsError(
+        error instanceof Error
+          ? error.message
+          : 'Local AI not detected. Make sure Ollama is running and allow CORS.',
+      );
+    } finally {
+      setIsFetchingLocalModels(false);
+    }
+  }, [
+    apiKeysDraft,
+    builtInConfigs,
+    localBaseUrl,
+    syncBuiltInToStoreAndStorage,
+  ]);
 
   const loadModelsForProvider = useCallback(
     async (provider: CustomProviderConfig) => {
@@ -303,15 +443,59 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
   const handleDeleteProvider = (providerId: string) => {
     const nextProviders = providers.filter((p) => p.id !== providerId);
     const nextActiveId =
-      activeProviderId === providerId
-        ? (nextProviders[0]?.id ?? null)
-        : activeProviderId;
+      activeProviderId === providerId ? null : activeProviderId;
     setProviders(nextProviders);
     setActiveProviderId(nextActiveId);
-    if (nextProviders.length === 0) {
-      setIsFormOpen(true);
+    if (nextActiveId) {
+      syncToStoreAndStorage(nextProviders, nextActiveId, apiKeysDraft);
+    } else {
+      syncBuiltInToStoreAndStorage(
+        selectedProvider,
+        builtInConfigs,
+        localBaseUrl,
+        apiKeysDraft,
+        nextProviders,
+      );
     }
-    syncToStoreAndStorage(nextProviders, nextActiveId, apiKeysDraft);
+  };
+
+  const handleSelectBuiltInProvider = (providerId: LlmProviderId) => {
+    setActiveTab('providers');
+    setActiveProviderId(null);
+    setSelectedProvider(providerId);
+    setIsFormOpen(false);
+    setFormError(null);
+    setLocalModelsError(null);
+    setLocalStatusNote(null);
+    syncBuiltInToStoreAndStorage(
+      providerId,
+      builtInConfigs,
+      localBaseUrl,
+      apiKeysDraft,
+    );
+  };
+
+  const handleUpdateBuiltInField = (
+    patch: Partial<ProviderConfigEntry>,
+  ) => {
+    const nextConfigs: Record<LlmProviderId, ProviderConfigEntry> = {
+      ...builtInConfigs,
+      [selectedProvider]: {
+        ...(builtInConfigs[selectedProvider] ?? {
+          apiKey: '',
+          model: builtInMeta.defaultModel,
+        }),
+        ...patch,
+      },
+    };
+    setBuiltInConfigs(nextConfigs);
+    setActiveProviderId(null);
+    syncBuiltInToStoreAndStorage(
+      selectedProvider,
+      nextConfigs,
+      localBaseUrl,
+      apiKeysDraft,
+    );
   };
 
   const handleSelectProvider = (providerId: string) => {
@@ -332,7 +516,16 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
   };
 
   const handleSaveAndClose = () => {
-    syncToStoreAndStorage(providers, activeProviderId, apiKeysDraft);
+    if (activeProvider) {
+      syncToStoreAndStorage(providers, activeProvider.id, apiKeysDraft);
+    } else {
+      syncBuiltInToStoreAndStorage(
+        selectedProvider,
+        builtInConfigs,
+        localBaseUrl,
+        apiKeysDraft,
+      );
+    }
     onClose();
   };
 
@@ -341,7 +534,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
         inferLegacyProviderIdFromCustom(activeProvider),
         activeProvider.model,
       )
-    : true;
+    : isVisionCapableModel(selectedProvider, currentBuiltInConfig.model);
 
   return (
     <div
@@ -382,23 +575,148 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
 
         {/* Two-Pane Dark Configuration Body */}
         <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-gray-800 overflow-y-auto md:grid-cols-12 md:divide-x md:divide-y-0">
-          {/* Left Pane: Custom Providers & Add/Edit Form */}
+          {/* Left Pane: Built-in Provider Selector, Custom Providers & API Keys Tab */}
           <div className="flex flex-col justify-between gap-4 p-4 md:col-span-5">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium tracking-wide text-gray-400 uppercase">
-                  Providers
-                </span>
-                <button
-                  type="button"
-                  onClick={handleOpenAddForm}
-                  data-testid="add-custom-provider-btn"
-                  className="inline-flex items-center gap-1 rounded-md border border-gray-700 bg-gray-900 px-2 py-1 text-[11px] font-medium text-gray-200 transition-colors hover:bg-gray-800 hover:text-white cursor-pointer"
+            <div className="space-y-4">
+              {/* Built-in AI Provider Dropdown (Cloud default + optional Local AI) */}
+              <div
+                data-testid="builtin-provider-section"
+                className={`space-y-2.5 rounded-lg border p-3 transition-colors ${
+                  !activeProvider && activeTab === 'providers'
+                    ? 'border-gray-600 bg-gray-900/90'
+                    : 'border-gray-800 bg-gray-900/40'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="global-provider-select"
+                    className="text-xs font-medium tracking-wide text-gray-400 uppercase"
+                  >
+                    Provider
+                  </label>
+                  {activeProvider && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSelectBuiltInProvider(selectedProvider)
+                      }
+                      className="text-[10px] font-medium text-gray-400 underline-offset-2 hover:text-gray-200 hover:underline cursor-pointer"
+                    >
+                      Use Built-in
+                    </button>
+                  )}
+                </div>
+
+                <select
+                  id="global-provider-select"
+                  data-testid="global-provider-select"
+                  value={selectedProvider}
+                  onChange={(e) =>
+                    handleSelectBuiltInProvider(e.target.value as LlmProviderId)
+                  }
+                  className="w-full rounded-md border border-gray-700 bg-gray-950 px-2.5 py-1.5 text-xs font-medium text-gray-100 focus:border-gray-500 focus:outline-none"
                 >
-                  <Plus className="h-3 w-3" />
-                  <span>Add Custom Provider</span>
-                </button>
+                  {LLM_PROVIDERS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+
+                {selectedProvider === 'local' ? (
+                  <>
+                    <p
+                      data-testid="local-ai-disclaimer"
+                      className="text-[11px] leading-relaxed text-gray-400"
+                    >
+                      {LOCAL_AI_DISCLAIMER}
+                    </p>
+                    <div>
+                      <label
+                        htmlFor="local-base-url-input"
+                        className="mb-1 block text-[11px] font-medium text-gray-400"
+                      >
+                        Base URL
+                      </label>
+                      <input
+                        id="local-base-url-input"
+                        data-testid="local-base-url-input"
+                        type="url"
+                        value={localBaseUrl}
+                        onChange={(e) => {
+                          setLocalBaseUrl(e.target.value);
+                          setActiveProviderId(null);
+                        }}
+                        onBlur={() =>
+                          syncBuiltInToStoreAndStorage(
+                            'local',
+                            builtInConfigs,
+                            localBaseUrl,
+                            apiKeysDraft,
+                          )
+                        }
+                        placeholder={DEFAULT_LOCAL_LLM_BASE_URL}
+                        spellCheck={false}
+                        className="w-full rounded-md border border-gray-700 bg-gray-950 px-2.5 py-1.5 font-mono text-xs text-gray-100 placeholder:text-gray-600 focus:border-gray-500 focus:outline-none"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div>
+                    <label
+                      htmlFor="global-provider-api-key"
+                      className="mb-1 block text-[11px] font-medium text-gray-400"
+                    >
+                      API Key
+                    </label>
+                    <div className="relative flex items-center">
+                      <input
+                        id="global-provider-api-key"
+                        data-testid="global-provider-api-key"
+                        type={showBuiltInApiKey ? 'text' : 'password'}
+                        value={currentBuiltInConfig.apiKey}
+                        onChange={(e) =>
+                          handleUpdateBuiltInField({ apiKey: e.target.value })
+                        }
+                        placeholder={builtInMeta.keyPlaceholder}
+                        autoComplete="off"
+                        spellCheck={false}
+                        className="w-full rounded-md border border-gray-700 bg-gray-950 py-1.5 pl-2.5 pr-8 font-mono text-xs text-gray-100 placeholder:text-gray-600 focus:border-gray-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowBuiltInApiKey((prev) => !prev)}
+                        aria-label={
+                          showBuiltInApiKey ? 'Hide API key' : 'Show API key'
+                        }
+                        className="absolute right-1.5 rounded p-1 text-gray-500 hover:text-gray-300 cursor-pointer"
+                      >
+                        {showBuiltInApiKey ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
+
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium tracking-wide text-gray-500 uppercase">
+                    Custom Providers
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleOpenAddForm}
+                    data-testid="add-custom-provider-btn"
+                    className="inline-flex items-center gap-1 rounded-md border border-gray-700 bg-gray-900 px-2 py-1 text-[11px] font-medium text-gray-200 transition-colors hover:bg-gray-800 hover:text-white cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Add Custom</span>
+                  </button>
+                </div>
 
               {/* Saved Custom Providers List */}
               {providers.length > 0 && (
@@ -618,6 +936,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                   </button>
                 </div>
               )}
+              </div>
             </div>
 
             {/* API Keys Tab Selector (below Providers) */}
@@ -781,15 +1100,27 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <span className="block text-xs font-medium tracking-wide text-gray-400 uppercase">
-                  Models
+                  {activeProvider
+                    ? 'Models'
+                    : isLocalSelected
+                      ? 'Local Models'
+                      : `${builtInMeta.name} Models`}
                 </span>
-                {activeProvider && (
+                {activeProvider ? (
                   <p className="truncate font-mono text-[11px] text-gray-500">
                     {activeProvider.name} · {activeProvider.baseUrl}
                   </p>
+                ) : isLocalSelected ? (
+                  <p className="truncate font-mono text-[11px] text-gray-500">
+                    {localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL}
+                  </p>
+                ) : (
+                  <p className="truncate text-[11px] text-gray-500">
+                    {builtInMeta.description}
+                  </p>
                 )}
               </div>
-              {activeProvider && (
+              {activeProvider ? (
                 <button
                   type="button"
                   onClick={() => void loadModelsForProvider(activeProvider)}
@@ -803,20 +1134,234 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                   />
                   <span>Refresh</span>
                 </button>
-              )}
+              ) : isLocalSelected ? (
+                <button
+                  type="button"
+                  onClick={() => void handleFetchLocalModels()}
+                  disabled={isFetchingLocalModels}
+                  data-testid="fetch-local-models-btn"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-[11px] font-medium text-gray-100 transition-colors hover:border-gray-600 hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${isFetchingLocalModels ? 'animate-spin' : ''}`}
+                  />
+                  <span>
+                    {isFetchingLocalModels ? 'Fetching...' : 'Fetch Local Models'}
+                  </span>
+                </button>
+              ) : null}
             </div>
 
             {!activeProvider ? (
-              <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-gray-800 bg-gray-900/40 p-6 text-center">
-                <Server className="mb-2 h-5 w-5 text-gray-600" />
-                <p className="text-xs font-medium text-gray-300">
-                  No provider selected
-                </p>
-                <p className="mt-1 text-[11px] text-gray-500">
-                  Add a custom OpenAI-compatible or Anthropic provider to browse
-                  and select available models.
-                </p>
-              </div>
+              isLocalSelected ? (
+                <div
+                  data-testid="local-models-panel"
+                  className="flex flex-1 flex-col gap-3"
+                >
+                  <div>
+                    <label
+                      htmlFor="local-model-select"
+                      className="mb-1 block text-[11px] font-medium text-gray-400"
+                    >
+                      Installed Local Model
+                    </label>
+                    <select
+                      id="local-model-select"
+                      data-testid="local-model-select"
+                      value={currentBuiltInConfig.model}
+                      onChange={(e) =>
+                        handleUpdateBuiltInField({ model: e.target.value })
+                      }
+                      className="w-full rounded-md border border-gray-800 bg-gray-900 px-2.5 py-2 font-mono text-xs text-gray-100 focus:border-gray-600 focus:outline-none"
+                    >
+                      {localModels.length === 0 ? (
+                        <option value={currentBuiltInConfig.model || 'llama3.2'}>
+                          {currentBuiltInConfig.model || 'llama3.2'} (click Fetch Local Models)
+                        </option>
+                      ) : (
+                        <>
+                          {currentBuiltInConfig.model &&
+                            !localModels.some(
+                              (m) => m.id === currentBuiltInConfig.model,
+                            ) && (
+                              <option value={currentBuiltInConfig.model}>
+                                {currentBuiltInConfig.model} (manual)
+                              </option>
+                            )}
+                          {localModels.map((model) => (
+                            <option key={model.id} value={model.id}>
+                              {model.name}
+                            </option>
+                          ))}
+                        </>
+                      )}
+                    </select>
+                  </div>
+
+                  {localStatusNote && (
+                    <p
+                      data-testid="local-status-note"
+                      className="rounded-md border border-emerald-900/70 bg-emerald-950/30 px-2.5 py-1.5 text-[11px] text-emerald-300"
+                    >
+                      {localStatusNote}
+                    </p>
+                  )}
+
+                  {localModelsError && (
+                    <p
+                      role="alert"
+                      data-testid="local-models-error"
+                      className="rounded-md border border-red-900/70 bg-red-950/30 px-2.5 py-1.5 text-[11px] text-red-300"
+                    >
+                      {localModelsError}
+                    </p>
+                  )}
+
+                  {localModels.length > 0 ? (
+                    <div className="min-h-[140px] max-h-52 flex-1 overflow-y-auto rounded-lg border border-gray-800 bg-gray-900/50">
+                      <ul className="divide-y divide-gray-800/80">
+                        {localModels.map((model) => {
+                          const isSelected =
+                            currentBuiltInConfig.model === model.id;
+                          return (
+                            <li key={model.id}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateBuiltInField({ model: model.id })
+                                }
+                                data-testid={`local-model-option-${model.id}`}
+                                className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-gray-800 text-gray-100'
+                                    : 'text-gray-300 hover:bg-gray-800/50 hover:text-gray-100'
+                                }`}
+                              >
+                                <span className="truncate font-mono text-xs">
+                                  {model.name}
+                                </span>
+                                {isSelected && (
+                                  <Check className="h-3.5 w-3.5 shrink-0 text-gray-200" />
+                                )}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ) : (
+                    <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-gray-800 bg-gray-900/40 p-5 text-center">
+                      <Server className="mb-2 h-5 w-5 text-gray-600" />
+                      <p className="text-xs font-medium text-gray-300">
+                        Optional Local Inference
+                      </p>
+                      <p className="mt-1 max-w-xs text-[11px] text-gray-500">
+                        Click <span className="text-gray-300">Fetch Local Models</span>{' '}
+                        to query <code className="font-mono text-gray-400">http://localhost:11434/api/tags</code>{' '}
+                        or type an Ollama / LM Studio model name below.
+                      </p>
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="global-model-custom"
+                      className="mb-1 block text-[11px] font-medium text-gray-500"
+                    >
+                      Selected Model ID
+                    </label>
+                    <input
+                      id="global-model-custom"
+                      data-testid="global-model-custom-input"
+                      type="text"
+                      value={currentBuiltInConfig.model}
+                      onChange={(e) =>
+                        handleUpdateBuiltInField({ model: e.target.value })
+                      }
+                      placeholder="e.g., llama3.2, qwen2.5:14b, llava"
+                      spellCheck={false}
+                      className="w-full rounded-md border border-gray-800 bg-gray-900 px-2.5 py-1.5 font-mono text-xs text-gray-100 placeholder:text-gray-600 focus:border-gray-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div
+                  data-testid="cloud-models-panel"
+                  className="flex flex-1 flex-col gap-3"
+                >
+                  <div>
+                    <label
+                      htmlFor="cloud-model-select"
+                      className="mb-1 block text-[11px] font-medium text-gray-400"
+                    >
+                      Model
+                    </label>
+                    <select
+                      id="cloud-model-select"
+                      data-testid="cloud-model-select"
+                      value={
+                        builtInMeta.models.includes(currentBuiltInConfig.model)
+                          ? currentBuiltInConfig.model
+                          : '__custom__'
+                      }
+                      onChange={(e) => {
+                        if (e.target.value !== '__custom__') {
+                          handleUpdateBuiltInField({ model: e.target.value });
+                        }
+                      }}
+                      className="w-full rounded-md border border-gray-800 bg-gray-900 px-2.5 py-2 font-mono text-xs text-gray-100 focus:border-gray-600 focus:outline-none"
+                    >
+                      {builtInMeta.models.map((modelId) => (
+                        <option key={modelId} value={modelId}>
+                          {modelId}
+                        </option>
+                      ))}
+                      {!builtInMeta.models.includes(
+                        currentBuiltInConfig.model,
+                      ) && <option value="__custom__">Custom Model ID</option>}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="global-model-custom"
+                      className="mb-1 block text-[11px] font-medium text-gray-500"
+                    >
+                      Selected Model ID
+                    </label>
+                    <input
+                      id="global-model-custom"
+                      data-testid="global-model-custom-input"
+                      type="text"
+                      value={currentBuiltInConfig.model}
+                      onChange={(e) =>
+                        handleUpdateBuiltInField({ model: e.target.value })
+                      }
+                      placeholder={builtInMeta.defaultModel}
+                      spellCheck={false}
+                      className="w-full rounded-md border border-gray-800 bg-gray-900 px-2.5 py-1.5 font-mono text-xs text-gray-100 placeholder:text-gray-600 focus:border-gray-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <p className="text-[11px] text-gray-500">
+                    Cloud provider active. Leave the API Key blank to use{' '}
+                    <code className="font-mono text-gray-400">
+                      {builtInMeta.envVarName}
+                    </code>{' '}
+                    from your server <code className="font-mono text-gray-400">.env</code>.
+                  </p>
+
+                  {!supportsVision && currentBuiltInConfig.model.trim() && (
+                    <p
+                      role="alert"
+                      data-testid="non-vision-model-warning"
+                      className="rounded-md border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-[11px] leading-relaxed text-gray-300"
+                    >
+                      {NON_VISION_MODEL_WARNING}
+                    </p>
+                  )}
+                </div>
+              )
             ) : (
               <>
                 {/* Search Bar */}
@@ -945,7 +1490,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
           >
             {activeProvider
               ? `${activeProvider.name} · ${activeProvider.model || 'No model selected'}`
-              : 'No custom provider configured'}
+              : `${builtInMeta.name} · ${currentBuiltInConfig.model || builtInMeta.defaultModel}`}
           </span>
           <button
             type="button"

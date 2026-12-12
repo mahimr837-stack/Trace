@@ -590,3 +590,56 @@ test('persists global OSINT API keys (Shodan, VirusTotal, IntelX, GitHub) and fo
 
   mockStorage.clear();
 });
+
+test('supports optional Local AI provider settings while keeping Google as the default cloud provider', async () => {
+  const {
+    DEFAULT_LOCAL_LLM_BASE_URL,
+  } = await import('./llmProviders');
+  const { GLOBAL_LOCAL_BASE_URL_STORAGE_KEY } = await import('./globalSettings');
+
+  const mockStorage = createMemoryStorage();
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: mockStorage,
+    configurable: true,
+    writable: true,
+  });
+
+  // Cloud provider (Google) remains the default
+  const defaults = readGlobalSettings();
+  assert.equal(defaults.provider, 'google');
+  assert.equal(defaults.localBaseUrl, DEFAULT_LOCAL_LLM_BASE_URL);
+
+  // Switch to Local (Ollama / LM Studio) with custom baseUrl
+  saveGlobalSettings({
+    provider: 'local',
+    apiKey: 'should-be-cleared',
+    model: 'llama3.2:latest',
+    localBaseUrl: 'http://localhost:1234/v1/',
+  });
+
+  const localSettings = readGlobalSettings();
+  assert.equal(localSettings.provider, 'local');
+  assert.equal(localSettings.apiKey, '');
+  assert.equal(localSettings.model, 'llama3.2:latest');
+  assert.equal(localSettings.localBaseUrl, 'http://localhost:1234/v1');
+  assert.equal(localSettings.baseUrl, 'http://localhost:1234/v1');
+  assert.equal(
+    mockStorage.getItem(GLOBAL_LOCAL_BASE_URL_STORAGE_KEY),
+    'http://localhost:1234/v1',
+  );
+
+  // Switch back to Google cloud provider — cloud flow remains completely clean
+  saveGlobalSettings({
+    provider: 'google',
+    apiKey: 'AIzaSyCloudKey123',
+    model: 'gemini-2.0-flash',
+  });
+  const googleSettings = readGlobalSettings();
+  assert.equal(googleSettings.provider, 'google');
+  assert.equal(googleSettings.apiKey, 'AIzaSyCloudKey123');
+  assert.equal(googleSettings.model, 'gemini-2.0-flash');
+  assert.equal(googleSettings.baseUrl, '');
+  assert.equal(googleSettings.localBaseUrl, 'http://localhost:1234/v1');
+
+  mockStorage.clear();
+});
