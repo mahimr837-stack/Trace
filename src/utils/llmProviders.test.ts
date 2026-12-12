@@ -9,6 +9,8 @@ import {
   extractAnthropicResponseText,
   extractOpenAiResponseText,
   fetchLocalModels,
+  getProviderPresetMeta,
+  GLOBAL_SETTINGS_PROVIDER_GROUPS,
   isLocalAiConnectionError,
   LLM_PROVIDERS,
   LOCAL_AI_CONNECTION_ERROR_CODE,
@@ -19,13 +21,14 @@ import {
 } from './llmProviders';
 import { clearAllToasts, getActiveToasts } from './toast';
 
-test('lists all seven expected LLM providers (six cloud + optional local) with server environment variable names', () => {
+test('lists all eight expected LLM providers with server environment variable names', () => {
   assert.deepEqual(
     LLM_PROVIDERS.map((p) => p.name),
     [
       'Anthropic',
       'OpenAI',
       'OpenRouter',
+      'Abliteration API',
       'Google',
       'DeepSeek',
       'Mistral',
@@ -38,6 +41,7 @@ test('lists all seven expected LLM providers (six cloud + optional local) with s
       'ANTHROPIC_API_KEY',
       'OPENAI_API_KEY',
       'OPENROUTER_API_KEY',
+      'ABLITERATION_API_KEY',
       'GEMINI_API_KEY',
       'DEEPSEEK_API_KEY',
       'MISTRAL_API_KEY',
@@ -47,6 +51,74 @@ test('lists all seven expected LLM providers (six cloud + optional local) with s
   for (const provider of LLM_PROVIDERS) {
     assert.match(provider.consoleUrl, /^https:\/\//);
   }
+});
+
+test('groups Global Settings providers with Uncensored & Abliterated first and exact Base URL / model presets', () => {
+  assert.deepEqual(
+    GLOBAL_SETTINGS_PROVIDER_GROUPS.map((g) => ({
+      label: g.label,
+      badge: g.badge ?? null,
+      providers: g.providers.map((p) => p.displayName),
+    })),
+    [
+      {
+        label: 'Uncensored & Abliterated',
+        badge: 'Suggested',
+        providers: ['OpenRouter (Uncensored)', 'Abliteration API'],
+      },
+      {
+        label: 'Standard Providers',
+        badge: null,
+        providers: ['Google (Gemini)', 'OpenAI', 'Anthropic'],
+      },
+      {
+        label: 'Local',
+        badge: null,
+        providers: ['Local (Ollama / LM Studio)'],
+      },
+    ],
+  );
+
+  const openRouterPreset = getProviderPresetMeta('openrouter');
+  assert.equal(openRouterPreset.defaultBaseUrl, 'https://openrouter.ai/api/v1');
+  assert.deepEqual(
+    openRouterPreset.suggestedModels.map((m) => m.id),
+    [
+      'cognitivecomputations/dolphin-mistral-24b-venice-edition',
+      'sao10k/l3-lunaris-8b',
+      'nousresearch/hermes-4-405b',
+    ],
+  );
+
+  const abliterationPreset = getProviderPresetMeta('abliteration');
+  assert.equal(abliterationPreset.defaultBaseUrl, 'https://api.abliteration.ai/v1');
+  assert.deepEqual(
+    abliterationPreset.suggestedModels.map((m) => m.id),
+    ['abliterated-model-large-v2', 'abliterated-model'],
+  );
+
+  const googlePreset = getProviderPresetMeta('google');
+  assert.equal(
+    googlePreset.defaultBaseUrl,
+    'https://generativelanguage.googleapis.com/v1beta',
+  );
+  assert.deepEqual(
+    googlePreset.suggestedModels.map((m) => m.id),
+    ['gemini-1.5-flash', 'gemini-1.5-pro'],
+  );
+
+  const abliterationSpec = buildOpenAiCompatibleRequest({
+    provider: 'abliteration',
+    apiKey: 'sk-ablit-test',
+    model: 'abliterated-model-large-v2',
+    promptText: 'Summarize breach indicators.',
+    images: [],
+  });
+  assert.equal(
+    abliterationSpec.url,
+    'https://api.abliteration.ai/v1/chat/completions',
+  );
+  assert.equal(abliterationSpec.headers.Authorization, 'Bearer sk-ablit-test');
 });
 
 test('builds unified server-side LLM proxy request payload without client API key headers', () => {

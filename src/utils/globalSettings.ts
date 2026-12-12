@@ -118,6 +118,7 @@ export function inferLegacyProviderIdFromCustom(
   if (custom.providerType === 'anthropic') return 'anthropic';
   const lower = custom.baseUrl.toLowerCase();
   if (lower.includes('openrouter.ai')) return 'openrouter';
+  if (lower.includes('abliteration.ai')) return 'abliteration';
   if (lower.includes('deepseek.com')) return 'deepseek';
   if (lower.includes('mistral.ai')) return 'mistral';
   if (lower.includes('generativelanguage.googleapis.com')) return 'google';

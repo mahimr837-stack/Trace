@@ -16,6 +16,7 @@ export type LlmProviderId =
   | 'anthropic'
   | 'openai'
   | 'openrouter'
+  | 'abliteration'
   | 'google'
   | 'deepseek'
   | 'mistral'
@@ -24,6 +25,8 @@ export type LlmProviderId =
 export const DEFAULT_LOCAL_LLM_BASE_URL = 'http://localhost:11434/v1';
 export const LOCAL_AI_DISCLAIMER =
   'Requires Ollama or LM Studio running on your machine. Best for PCs with dedicated GPUs.';
+export const UNCENSORED_PROVIDER_HELPER_TEXT =
+  'Uncensored providers like OpenRouter and Abliteration API are recommended for OSINT analysis without refusal filters.';
 export const LOCAL_AI_CONNECTION_ERROR_CODE = 'LOCAL_AI_UNREACHABLE';
 export const LOCAL_AI_CONNECTION_ERROR_MESSAGE =
   'Local AI not detected. Make sure Ollama is running and allow CORS.';
@@ -108,8 +111,11 @@ export const LLM_PROVIDERS: readonly LlmProviderMeta[] = [
     endpointLabel: '/api/llm/generate (openrouter.ai)',
     endpointUrl: 'https://openrouter.ai/api/v1/chat/completions',
     consoleUrl: 'https://openrouter.ai/keys',
-    defaultModel: 'anthropic/claude-3.5-sonnet',
+    defaultModel: 'cognitivecomputations/dolphin-mistral-24b-venice-edition',
     models: [
+      'cognitivecomputations/dolphin-mistral-24b-venice-edition',
+      'sao10k/l3-lunaris-8b',
+      'nousresearch/hermes-4-405b',
       'anthropic/claude-3.5-sonnet',
       'openai/gpt-4o',
       'google/gemini-2.0-flash-001',
@@ -118,7 +124,21 @@ export const LLM_PROVIDERS: readonly LlmProviderMeta[] = [
     keyPlaceholder: 'OPENROUTER_API_KEY (Server Secret)',
     supportsVision: true,
     description:
-      'Server-proxied OpenAI-compatible multi-model router supporting Claude, GPT-4o, Gemini, and DeepSeek.',
+      'Server-proxied OpenAI-compatible multi-model router with uncensored models (Dolphin, Lunaris, Hermes) and standard cloud models.',
+  },
+  {
+    id: 'abliteration',
+    name: 'Abliteration API',
+    envVarName: 'ABLITERATION_API_KEY',
+    endpointLabel: '/api/llm/generate (api.abliteration.ai)',
+    endpointUrl: 'https://api.abliteration.ai/v1/chat/completions',
+    consoleUrl: 'https://abliteration.ai',
+    defaultModel: 'abliterated-model-large-v2',
+    models: ['abliterated-model-large-v2', 'abliterated-model'],
+    keyPlaceholder: 'ABLITERATION_API_KEY',
+    supportsVision: true,
+    description:
+      'OpenAI-compatible abliterated model API for unfiltered OSINT text and vision analysis.',
   },
   {
     id: 'google',
@@ -241,9 +261,169 @@ export function normalizeProviderModel(
   return trimmed;
 }
 
+export interface SuggestedModelOption {
+  id: string;
+  label: string;
+  hint?: string;
+}
+
+export interface ProviderPresetMeta {
+  id: LlmProviderId;
+  displayName: string;
+  defaultBaseUrl: string;
+  suggestedModels: readonly SuggestedModelOption[];
+}
+
+export interface ProviderGroupMeta {
+  id: 'uncensored' | 'standard' | 'local';
+  label: string;
+  badge?: string;
+  providers: readonly ProviderPresetMeta[];
+}
+
+export const GLOBAL_SETTINGS_PROVIDER_GROUPS: readonly ProviderGroupMeta[] = [
+  {
+    id: 'uncensored',
+    label: 'Uncensored & Abliterated',
+    badge: 'Suggested',
+    providers: [
+      {
+        id: 'openrouter',
+        displayName: 'OpenRouter (Uncensored)',
+        defaultBaseUrl: 'https://openrouter.ai/api/v1',
+        suggestedModels: [
+          {
+            id: 'cognitivecomputations/dolphin-mistral-24b-venice-edition',
+            label: 'cognitivecomputations/dolphin-mistral-24b-venice-edition',
+            hint: 'Uncensored · Venice Edition',
+          },
+          {
+            id: 'sao10k/l3-lunaris-8b',
+            label: 'sao10k/l3-lunaris-8b',
+            hint: 'Uncensored · Fast 8B',
+          },
+          {
+            id: 'nousresearch/hermes-4-405b',
+            label: 'nousresearch/hermes-4-405b',
+            hint: 'Uncensored · Flagship 405B',
+          },
+        ],
+      },
+      {
+        id: 'abliteration',
+        displayName: 'Abliteration API',
+        defaultBaseUrl: 'https://api.abliteration.ai/v1',
+        suggestedModels: [
+          {
+            id: 'abliterated-model-large-v2',
+            label: 'abliterated-model-large-v2',
+            hint: 'for text',
+          },
+          {
+            id: 'abliterated-model',
+            label: 'abliterated-model',
+            hint: 'for vision/image analysis',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'standard',
+    label: 'Standard Providers',
+    providers: [
+      {
+        id: 'google',
+        displayName: 'Google (Gemini)',
+        defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+        suggestedModels: [
+          {
+            id: 'gemini-1.5-flash',
+            label: 'gemini-1.5-flash',
+            hint: 'Fast multimodal',
+          },
+          {
+            id: 'gemini-1.5-pro',
+            label: 'gemini-1.5-pro',
+            hint: 'High accuracy',
+          },
+        ],
+      },
+      {
+        id: 'openai',
+        displayName: 'OpenAI',
+        defaultBaseUrl: 'https://api.openai.com/v1',
+        suggestedModels: [
+          { id: 'gpt-4o', label: 'gpt-4o', hint: 'Multimodal flagship' },
+          { id: 'gpt-4o-mini', label: 'gpt-4o-mini', hint: 'Fast & lightweight' },
+          { id: 'gpt-4.1', label: 'gpt-4.1' },
+          { id: 'o4-mini', label: 'o4-mini' },
+        ],
+      },
+      {
+        id: 'anthropic',
+        displayName: 'Anthropic',
+        defaultBaseUrl: 'https://api.anthropic.com/v1',
+        suggestedModels: [
+          {
+            id: 'claude-3-5-sonnet-latest',
+            label: 'claude-3-5-sonnet-latest',
+            hint: 'Multimodal',
+          },
+          {
+            id: 'claude-3-7-sonnet-latest',
+            label: 'claude-3-7-sonnet-latest',
+          },
+          {
+            id: 'claude-3-5-haiku-latest',
+            label: 'claude-3-5-haiku-latest',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'local',
+    label: 'Local',
+    providers: [
+      {
+        id: 'local',
+        displayName: 'Local (Ollama / LM Studio)',
+        defaultBaseUrl: DEFAULT_LOCAL_LLM_BASE_URL,
+        suggestedModels: [],
+      },
+    ],
+  },
+] as const;
+
+export function getProviderPresetMeta(
+  providerId: LlmProviderId,
+): ProviderPresetMeta {
+  for (const group of GLOBAL_SETTINGS_PROVIDER_GROUPS) {
+    const found = group.providers.find((p) => p.id === providerId);
+    if (found) return found;
+  }
+  const meta = getProviderMeta(providerId);
+  const fallbackBaseUrl = meta.endpointUrl
+    ? meta.endpointUrl
+        .replace(/\/chat\/completions$/i, '')
+        .replace(/\/messages$/i, '')
+    : '';
+  return {
+    id: meta.id,
+    displayName: meta.name,
+    defaultBaseUrl: fallbackBaseUrl,
+    suggestedModels: meta.models.map((id) => ({ id, label: id })),
+  };
+}
+
 export function getProviderMeta(providerId: LlmProviderId): LlmProviderMeta {
   const found = LLM_PROVIDERS.find((p) => p.id === providerId);
-  return found ?? LLM_PROVIDERS[3];
+  return (
+    found ??
+    LLM_PROVIDERS.find((p) => p.id === 'google') ??
+    LLM_PROVIDERS[0]
+  );
 }
 
 export type OpenAiContentPart =
@@ -391,7 +571,7 @@ export function parseAvailableModelsResponse(
  * DeepSeek, Mistral, or any custom OpenAI-compatible provider baseUrl (e.g., Ollama, LM Studio, Groq).
  */
 export function buildOpenAiCompatibleRequest(params: {
-  provider: 'openai' | 'openrouter' | 'deepseek' | 'mistral' | 'local';
+  provider: 'openai' | 'openrouter' | 'abliteration' | 'deepseek' | 'mistral' | 'local';
   apiKey: string;
   model: string;
   promptText: string;

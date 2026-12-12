@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
   Eye,
   EyeOff,
   KeyRound,
@@ -31,10 +32,12 @@ import {
   fetchLocalModels,
   fetchProviderModels,
   getProviderMeta,
+  getProviderPresetMeta,
+  GLOBAL_SETTINGS_PROVIDER_GROUPS,
   isVisionCapableModel,
-  LLM_PROVIDERS,
   LOCAL_AI_DISCLAIMER,
   NON_VISION_MODEL_WARNING,
+  UNCENSORED_PROVIDER_HELPER_TEXT,
   type LlmProviderId,
 } from '../utils/llmProviders';
 
@@ -71,6 +74,42 @@ interface ApiKeysDraft {
 
 type SettingsTab = 'providers' | 'apiKeys';
 
+function resolveDisplayBaseUrlForProvider(
+  providerId: LlmProviderId,
+  storedBaseUrl: string,
+  storedLocalBaseUrl: string,
+): string {
+  if (providerId === 'local') {
+    return storedLocalBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL;
+  }
+  const preset = getProviderPresetMeta(providerId);
+  return storedBaseUrl || preset.defaultBaseUrl;
+}
+
+/**
+ * Resolves the `baseUrl` value persisted for a built-in provider so native server.ts
+ * routes (e.g., Google Gemini REST, OpenRouter, Anthropic) are never broken when using
+ * their standard default endpoints, while Abliteration API, Local AI, and custom proxy
+ * URL overrides are forwarded cleanly.
+ */
+function resolvePersistedBaseUrlForBuiltIn(
+  providerId: LlmProviderId,
+  draftBaseUrl: string,
+): string {
+  const clean = normalizeBaseUrl(draftBaseUrl);
+  if (providerId === 'local') {
+    return clean || DEFAULT_LOCAL_LLM_BASE_URL;
+  }
+  const preset = getProviderPresetMeta(providerId);
+  if (providerId === 'abliteration') {
+    return clean || preset.defaultBaseUrl;
+  }
+  if (!clean || clean === normalizeBaseUrl(preset.defaultBaseUrl)) {
+    return '';
+  }
+  return clean;
+}
+
 function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
   const setModelConfig = useCanvasStore((state) => state.setModelConfig);
   const setShodanApiKey = useCanvasStore((state) => state.setShodanApiKey);
@@ -80,6 +119,8 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
   const [selectedProvider, setSelectedProvider] = useState<LlmProviderId>(
     () => initialGlobal.provider,
   );
+  const [isProviderDropdownOpen, setIsProviderDropdownOpen] = useState(false);
+  const providerDropdownRef = useRef<HTMLDivElement | null>(null);
   const [builtInConfigs, setBuiltInConfigs] = useState<
     Record<LlmProviderId, ProviderConfigEntry>
   >(() => ({
@@ -97,6 +138,13 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
   }));
   const [localBaseUrl, setLocalBaseUrl] = useState<string>(
     () => initialGlobal.localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL,
+  );
+  const [providerBaseUrl, setProviderBaseUrl] = useState<string>(() =>
+    resolveDisplayBaseUrlForProvider(
+      initialGlobal.provider,
+      initialGlobal.activeCustomProviderId ? '' : initialGlobal.baseUrl,
+      initialGlobal.localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL,
+    ),
   );
   const [showBuiltInApiKey, setShowBuiltInApiKey] = useState(false);
   const [localModels, setLocalModels] = useState<AvailableModelOption[]>([]);
@@ -150,6 +198,12 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
     () => getProviderMeta(selectedProvider),
     [selectedProvider],
   );
+  const builtInPreset = useMemo(
+    () => getProviderPresetMeta(selectedProvider),
+    [selectedProvider],
+  );
+  const isUncensoredSuggested =
+    selectedProvider === 'openrouter' || selectedProvider === 'abliteration';
   const currentBuiltInConfig = builtInConfigs[selectedProvider] ?? {
     apiKey: '',
     model: builtInMeta.defaultModel,
@@ -207,6 +261,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
       nextLocalBaseUrl: string,
       nextApiKeys: ApiKeysDraft,
       nextCustomProviders: CustomProviderConfig[] = providers,
+      nextDraftBaseUrl?: string,
     ) => {
       const meta = getProviderMeta(nextProvider);
       const entry = nextBuiltInConfigs[nextProvider] ?? {
@@ -215,12 +270,23 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
       };
       const cleanLocalUrl =
         normalizeBaseUrl(nextLocalBaseUrl) || DEFAULT_LOCAL_LLM_BASE_URL;
+      const effectiveDraftBaseUrl =
+        nextDraftBaseUrl !== undefined
+          ? nextDraftBaseUrl
+          : nextProvider === 'local'
+            ? cleanLocalUrl
+            : getProviderPresetMeta(nextProvider).defaultBaseUrl;
+      const persistedBaseUrl = resolvePersistedBaseUrlForBuiltIn(
+        nextProvider,
+        effectiveDraftBaseUrl,
+      );
       const saved = saveGlobalSettings({
         provider: nextProvider,
         apiKey: nextProvider === 'local' ? '' : entry.apiKey,
         model: entry.model.trim() || meta.defaultModel,
-        baseUrl: nextProvider === 'local' ? cleanLocalUrl : '',
+        baseUrl: persistedBaseUrl,
         localBaseUrl: cleanLocalUrl,
+        providerType: nextProvider === 'anthropic' ? 'anthropic' : 'openai',
         providerConfigs: nextBuiltInConfigs,
         customProviders: nextCustomProviders,
         activeCustomProviderId: null,
@@ -335,12 +401,30 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (isProviderDropdownOpen) {
+          setIsProviderDropdownOpen(false);
+          return;
+        }
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, [isProviderDropdownOpen, onClose]);
+
+  useEffect(() => {
+    if (!isProviderDropdownOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        providerDropdownRef.current &&
+        !providerDropdownRef.current.contains(event.target as Node)
+      ) {
+        setIsProviderDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, [isProviderDropdownOpen]);
 
   // Fetch models automatically whenever the selected provider changes
   useEffect(() => {
@@ -460,18 +544,41 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
   };
 
   const handleSelectBuiltInProvider = (providerId: LlmProviderId) => {
+    const preset = getProviderPresetMeta(providerId);
+    const meta = getProviderMeta(providerId);
+    const nextBaseUrl =
+      providerId === 'local'
+        ? localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL
+        : preset.defaultBaseUrl;
+    const existingEntry = builtInConfigs[providerId];
+    const resolvedModel = existingEntry?.model?.trim()
+      ? existingEntry.model.trim()
+      : preset.suggestedModels[0]?.id || meta.defaultModel;
+    const nextConfigs: Record<LlmProviderId, ProviderConfigEntry> = {
+      ...builtInConfigs,
+      [providerId]: {
+        apiKey: providerId === 'local' ? '' : existingEntry?.apiKey ?? '',
+        model: resolvedModel,
+      },
+    };
+
     setActiveTab('providers');
     setActiveProviderId(null);
     setSelectedProvider(providerId);
+    setBuiltInConfigs(nextConfigs);
+    setProviderBaseUrl(nextBaseUrl);
+    setIsProviderDropdownOpen(false);
     setIsFormOpen(false);
     setFormError(null);
     setLocalModelsError(null);
     setLocalStatusNote(null);
     syncBuiltInToStoreAndStorage(
       providerId,
-      builtInConfigs,
-      localBaseUrl,
+      nextConfigs,
+      providerId === 'local' ? nextBaseUrl : localBaseUrl,
       apiKeysDraft,
+      providers,
+      nextBaseUrl,
     );
   };
 
@@ -495,12 +602,15 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
       nextConfigs,
       localBaseUrl,
       apiKeysDraft,
+      providers,
+      providerBaseUrl,
     );
   };
 
   const handleSelectProvider = (providerId: string) => {
     setActiveTab('providers');
     setActiveProviderId(providerId);
+    setIsProviderDropdownOpen(false);
     setIsFormOpen(false);
     setFormError(null);
     syncToStoreAndStorage(providers, providerId, apiKeysDraft);
@@ -522,8 +632,10 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
       syncBuiltInToStoreAndStorage(
         selectedProvider,
         builtInConfigs,
-        localBaseUrl,
+        selectedProvider === 'local' ? providerBaseUrl : localBaseUrl,
         apiKeysDraft,
+        providers,
+        providerBaseUrl,
       );
     }
     onClose();
@@ -588,12 +700,12 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <label
-                    htmlFor="global-provider-select"
+                  <span
+                    id="global-provider-label"
                     className="text-xs font-medium tracking-wide text-gray-400 uppercase"
                   >
                     Provider
-                  </label>
+                  </span>
                   {activeProvider && (
                     <button
                       type="button"
@@ -607,61 +719,170 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                   )}
                 </div>
 
-                <select
-                  id="global-provider-select"
-                  data-testid="global-provider-select"
-                  value={selectedProvider}
-                  onChange={(e) =>
-                    handleSelectBuiltInProvider(e.target.value as LlmProviderId)
-                  }
-                  className="w-full rounded-md border border-gray-700 bg-gray-950 px-2.5 py-1.5 text-xs font-medium text-gray-100 focus:border-gray-500 focus:outline-none"
-                >
-                  {LLM_PROVIDERS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                {/* Grouped Dark-Mode Provider Dropdown */}
+                <div ref={providerDropdownRef} className="relative">
+                  <button
+                    type="button"
+                    id="global-provider-select"
+                    data-testid="global-provider-select"
+                    aria-labelledby="global-provider-label"
+                    aria-haspopup="listbox"
+                    aria-expanded={isProviderDropdownOpen}
+                    onClick={() =>
+                      setIsProviderDropdownOpen((prev) => !prev)
+                    }
+                    className="flex w-full items-center justify-between gap-2 rounded-md border border-gray-700 bg-gray-950 px-2.5 py-2 text-left text-xs font-medium text-gray-100 transition-colors hover:border-gray-600 focus:border-gray-500 focus:outline-none cursor-pointer"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate">
+                        {builtInPreset.displayName}
+                      </span>
+                      {isUncensoredSuggested && (
+                        <span className="shrink-0 rounded border border-emerald-800/70 bg-emerald-950/60 px-1.5 py-0.5 text-[9px] font-medium text-emerald-300">
+                          Suggested
+                        </span>
+                      )}
+                    </span>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 shrink-0 text-gray-400 transition-transform ${
+                        isProviderDropdownOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
 
-                {selectedProvider === 'local' ? (
-                  <>
-                    <p
-                      data-testid="local-ai-disclaimer"
-                      className="text-[11px] leading-relaxed text-gray-400"
+                  {isProviderDropdownOpen && (
+                    <div
+                      role="listbox"
+                      aria-labelledby="global-provider-label"
+                      data-testid="provider-dropdown-menu"
+                      className="absolute left-0 right-0 top-full z-30 mt-1 max-h-64 overflow-y-auto rounded-lg border border-gray-700 bg-gray-950 py-1.5 shadow-xl"
                     >
-                      {LOCAL_AI_DISCLAIMER}
-                    </p>
-                    <div>
-                      <label
-                        htmlFor="local-base-url-input"
-                        className="mb-1 block text-[11px] font-medium text-gray-400"
-                      >
-                        Base URL
-                      </label>
-                      <input
-                        id="local-base-url-input"
-                        data-testid="local-base-url-input"
-                        type="url"
-                        value={localBaseUrl}
-                        onChange={(e) => {
-                          setLocalBaseUrl(e.target.value);
-                          setActiveProviderId(null);
-                        }}
-                        onBlur={() =>
-                          syncBuiltInToStoreAndStorage(
-                            'local',
-                            builtInConfigs,
-                            localBaseUrl,
-                            apiKeysDraft,
-                          )
-                        }
-                        placeholder={DEFAULT_LOCAL_LLM_BASE_URL}
-                        spellCheck={false}
-                        className="w-full rounded-md border border-gray-700 bg-gray-950 px-2.5 py-1.5 font-mono text-xs text-gray-100 placeholder:text-gray-600 focus:border-gray-500 focus:outline-none"
-                      />
+                      {GLOBAL_SETTINGS_PROVIDER_GROUPS.map((group, groupIdx) => (
+                        <div
+                          key={group.id}
+                          className={
+                            groupIdx > 0
+                              ? 'mt-1 border-t border-gray-800/90 pt-1.5'
+                              : ''
+                          }
+                        >
+                          <div className="flex items-center justify-between gap-2 px-2.5 py-1">
+                            <span className="text-[10px] font-semibold tracking-wide text-gray-400 uppercase">
+                              {group.label}
+                            </span>
+                            {group.badge && (
+                              <span
+                                data-testid="suggested-group-badge"
+                                className="rounded border border-emerald-800/70 bg-emerald-950/60 px-1.5 py-0.5 text-[9px] font-medium text-emerald-300"
+                              >
+                                {group.badge}
+                              </span>
+                            )}
+                          </div>
+                          {group.providers.map((item) => {
+                            const isCurrent =
+                              !activeProvider && selectedProvider === item.id;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                role="option"
+                                aria-selected={isCurrent}
+                                data-testid={`provider-option-${item.id}`}
+                                onClick={() =>
+                                  handleSelectBuiltInProvider(item.id)
+                                }
+                                className={`flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer ${
+                                  isCurrent
+                                    ? 'bg-gray-800 text-gray-100'
+                                    : 'text-gray-300 hover:bg-gray-900 hover:text-gray-100'
+                                }`}
+                              >
+                                <span className="truncate font-medium">
+                                  {item.displayName}
+                                </span>
+                                {isCurrent && (
+                                  <Check className="h-3.5 w-3.5 shrink-0 text-gray-200" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))}
                     </div>
-                  </>
-                ) : (
+                  )}
+                </div>
+
+                {/* Uncensored OSINT Helper Text */}
+                <p
+                  data-testid="uncensored-provider-helper"
+                  className="text-[11px] leading-relaxed text-gray-400"
+                >
+                  {UNCENSORED_PROVIDER_HELPER_TEXT}
+                </p>
+
+                {selectedProvider === 'local' && (
+                  <p
+                    data-testid="local-ai-disclaimer"
+                    className="rounded border border-gray-800 bg-gray-950/70 px-2 py-1.5 text-[10px] leading-relaxed text-gray-400"
+                  >
+                    {LOCAL_AI_DISCLAIMER}
+                  </p>
+                )}
+
+                {/* Auto-filled Base URL Input */}
+                <div>
+                  <label
+                    htmlFor={
+                      selectedProvider === 'local'
+                        ? 'local-base-url-input'
+                        : 'provider-base-url-input'
+                    }
+                    className="mb-1 block text-[11px] font-medium text-gray-400"
+                  >
+                    Base URL
+                  </label>
+                  <input
+                    id={
+                      selectedProvider === 'local'
+                        ? 'local-base-url-input'
+                        : 'provider-base-url-input'
+                    }
+                    data-testid={
+                      selectedProvider === 'local'
+                        ? 'local-base-url-input'
+                        : 'provider-base-url-input'
+                    }
+                    type="url"
+                    value={providerBaseUrl}
+                    onChange={(e) => {
+                      const nextUrl = e.target.value;
+                      setProviderBaseUrl(nextUrl);
+                      if (selectedProvider === 'local') {
+                        setLocalBaseUrl(nextUrl);
+                      }
+                      setActiveProviderId(null);
+                    }}
+                    onBlur={() =>
+                      syncBuiltInToStoreAndStorage(
+                        selectedProvider,
+                        builtInConfigs,
+                        selectedProvider === 'local'
+                          ? providerBaseUrl
+                          : localBaseUrl,
+                        apiKeysDraft,
+                        providers,
+                        providerBaseUrl,
+                      )
+                    }
+                    placeholder={builtInPreset.defaultBaseUrl}
+                    spellCheck={false}
+                    className="w-full rounded-md border border-gray-700 bg-gray-950 px-2.5 py-1.5 font-mono text-xs text-gray-100 placeholder:text-gray-600 focus:border-gray-500 focus:outline-none"
+                  />
+                </div>
+
+                {/* API Key Input (hidden when Local is selected) */}
+                {selectedProvider !== 'local' && (
                   <div>
                     <label
                       htmlFor="global-provider-api-key"
@@ -1104,19 +1325,15 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                     ? 'Models'
                     : isLocalSelected
                       ? 'Local Models'
-                      : `${builtInMeta.name} Models`}
+                      : `${builtInPreset.displayName} Models`}
                 </span>
                 {activeProvider ? (
                   <p className="truncate font-mono text-[11px] text-gray-500">
                     {activeProvider.name} · {activeProvider.baseUrl}
                   </p>
-                ) : isLocalSelected ? (
-                  <p className="truncate font-mono text-[11px] text-gray-500">
-                    {localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL}
-                  </p>
                 ) : (
-                  <p className="truncate text-[11px] text-gray-500">
-                    {builtInMeta.description}
+                  <p className="truncate font-mono text-[11px] text-gray-500">
+                    {providerBaseUrl || builtInPreset.defaultBaseUrl}
                   </p>
                 )}
               </div>
@@ -1294,13 +1511,15 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                       htmlFor="cloud-model-select"
                       className="mb-1 block text-[11px] font-medium text-gray-400"
                     >
-                      Model
+                      Suggested Models
                     </label>
                     <select
                       id="cloud-model-select"
                       data-testid="cloud-model-select"
                       value={
-                        builtInMeta.models.includes(currentBuiltInConfig.model)
+                        builtInPreset.suggestedModels.some(
+                          (m) => m.id === currentBuiltInConfig.model,
+                        )
                           ? currentBuiltInConfig.model
                           : '__custom__'
                       }
@@ -1311,16 +1530,64 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                       }}
                       className="w-full rounded-md border border-gray-800 bg-gray-900 px-2.5 py-2 font-mono text-xs text-gray-100 focus:border-gray-600 focus:outline-none"
                     >
-                      {builtInMeta.models.map((modelId) => (
-                        <option key={modelId} value={modelId}>
-                          {modelId}
+                      {builtInPreset.suggestedModels.map((modelOption) => (
+                        <option key={modelOption.id} value={modelOption.id}>
+                          {modelOption.hint
+                            ? `${modelOption.label} (${modelOption.hint})`
+                            : modelOption.label}
                         </option>
                       ))}
-                      {!builtInMeta.models.includes(
-                        currentBuiltInConfig.model,
+                      {!builtInPreset.suggestedModels.some(
+                        (m) => m.id === currentBuiltInConfig.model,
                       ) && <option value="__custom__">Custom Model ID</option>}
                     </select>
                   </div>
+
+                  {builtInPreset.suggestedModels.length > 0 && (
+                    <div
+                      data-testid="suggested-models-list"
+                      className="overflow-hidden rounded-lg border border-gray-800 bg-gray-900/50"
+                    >
+                      <ul className="divide-y divide-gray-800/80">
+                        {builtInPreset.suggestedModels.map((modelOption) => {
+                          const isSelected =
+                            currentBuiltInConfig.model === modelOption.id;
+                          return (
+                            <li key={modelOption.id}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateBuiltInField({
+                                    model: modelOption.id,
+                                  })
+                                }
+                                data-testid={`suggested-model-${modelOption.id}`}
+                                className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-gray-800 text-gray-100'
+                                    : 'text-gray-300 hover:bg-gray-800/50 hover:text-gray-100'
+                                }`}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate font-mono text-xs">
+                                    {modelOption.label}
+                                  </p>
+                                  {modelOption.hint && (
+                                    <p className="mt-0.5 text-[10px] text-gray-500">
+                                      {modelOption.hint}
+                                    </p>
+                                  )}
+                                </div>
+                                {isSelected && (
+                                  <Check className="h-3.5 w-3.5 shrink-0 text-gray-200" />
+                                )}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )}
 
                   <div>
                     <label
@@ -1337,18 +1604,21 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                       onChange={(e) =>
                         handleUpdateBuiltInField({ model: e.target.value })
                       }
-                      placeholder={builtInMeta.defaultModel}
+                      placeholder={
+                        builtInPreset.suggestedModels[0]?.id ||
+                        builtInMeta.defaultModel
+                      }
                       spellCheck={false}
                       className="w-full rounded-md border border-gray-800 bg-gray-900 px-2.5 py-1.5 font-mono text-xs text-gray-100 placeholder:text-gray-600 focus:border-gray-600 focus:outline-none"
                     />
                   </div>
 
                   <p className="text-[11px] text-gray-500">
-                    Cloud provider active. Leave the API Key blank to use{' '}
+                    Leave the API Key blank to fall back to{' '}
                     <code className="font-mono text-gray-400">
                       {builtInMeta.envVarName}
                     </code>{' '}
-                    from your server <code className="font-mono text-gray-400">.env</code>.
+                    in your server <code className="font-mono text-gray-400">.env</code>.
                   </p>
 
                   {!supportsVision && currentBuiltInConfig.model.trim() && (
@@ -1490,7 +1760,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
           >
             {activeProvider
               ? `${activeProvider.name} · ${activeProvider.model || 'No model selected'}`
-              : `${builtInMeta.name} · ${currentBuiltInConfig.model || builtInMeta.defaultModel}`}
+              : `${builtInPreset.displayName} · ${currentBuiltInConfig.model || builtInMeta.defaultModel}`}
           </span>
           <button
             type="button"

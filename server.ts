@@ -322,6 +322,7 @@ const PROVIDER_ENV_KEYS: Record<LlmProviderId, string> = {
   anthropic: 'ANTHROPIC_API_KEY',
   openai: 'OPENAI_API_KEY',
   openrouter: 'OPENROUTER_API_KEY',
+  abliteration: 'ABLITERATION_API_KEY',
   deepseek: 'DEEPSEEK_API_KEY',
   mistral: 'MISTRAL_API_KEY',
   local: 'LOCAL_LLM_BASE_URL',
