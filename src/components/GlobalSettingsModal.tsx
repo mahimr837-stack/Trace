@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
+  ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
@@ -36,6 +37,7 @@ import {
   GLOBAL_SETTINGS_PROVIDER_GROUPS,
   isVisionCapableModel,
   LOCAL_AI_DISCLAIMER,
+  MODAL_BASE_URL_PLACEHOLDER,
   NON_VISION_MODEL_WARNING,
   UNCENSORED_PROVIDER_HELPER_TEXT,
   type LlmProviderId,
@@ -78,9 +80,13 @@ function resolveDisplayBaseUrlForProvider(
   providerId: LlmProviderId,
   storedBaseUrl: string,
   storedLocalBaseUrl: string,
+  storedModalBaseUrl: string,
 ): string {
   if (providerId === 'local') {
     return storedLocalBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL;
+  }
+  if (providerId === 'modal') {
+    return storedModalBaseUrl || storedBaseUrl || '';
   }
   const preset = getProviderPresetMeta(providerId);
   return storedBaseUrl || preset.defaultBaseUrl;
@@ -89,7 +95,7 @@ function resolveDisplayBaseUrlForProvider(
 /**
  * Resolves the `baseUrl` value persisted for a built-in provider so native server.ts
  * routes (e.g., Google Gemini REST, OpenRouter, Anthropic) are never broken when using
- * their standard default endpoints, while Abliteration API, Local AI, and custom proxy
+ * their standard default endpoints, while Abliteration API, Local AI, Modal, and custom proxy
  * URL overrides are forwarded cleanly.
  */
 function resolvePersistedBaseUrlForBuiltIn(
@@ -99,6 +105,9 @@ function resolvePersistedBaseUrlForBuiltIn(
   const clean = normalizeBaseUrl(draftBaseUrl);
   if (providerId === 'local') {
     return clean || DEFAULT_LOCAL_LLM_BASE_URL;
+  }
+  if (providerId === 'modal') {
+    return clean;
   }
   const preset = getProviderPresetMeta(providerId);
   if (providerId === 'abliteration') {
@@ -139,11 +148,15 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
   const [localBaseUrl, setLocalBaseUrl] = useState<string>(
     () => initialGlobal.localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL,
   );
+  const [modalBaseUrl, setModalBaseUrl] = useState<string>(
+    () => initialGlobal.modalBaseUrl || '',
+  );
   const [providerBaseUrl, setProviderBaseUrl] = useState<string>(() =>
     resolveDisplayBaseUrlForProvider(
       initialGlobal.provider,
       initialGlobal.activeCustomProviderId ? '' : initialGlobal.baseUrl,
       initialGlobal.localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL,
+      initialGlobal.modalBaseUrl || '',
     ),
   );
   const [showBuiltInApiKey, setShowBuiltInApiKey] = useState(false);
@@ -151,6 +164,9 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
   const [isFetchingLocalModels, setIsFetchingLocalModels] = useState(false);
   const [localModelsError, setLocalModelsError] = useState<string | null>(null);
   const [localStatusNote, setLocalStatusNote] = useState<string | null>(null);
+  const [modalModels, setModalModels] = useState<AvailableModelOption[]>([]);
+  const [isFetchingModalModels, setIsFetchingModalModels] = useState(false);
+  const [modalModelsError, setModalModelsError] = useState<string | null>(null);
 
   const [providers, setProviders] = useState<CustomProviderConfig[]>(
     () => initialGlobal.customProviders,
@@ -209,6 +225,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
     model: builtInMeta.defaultModel,
   };
   const isLocalSelected = !activeProvider && selectedProvider === 'local';
+  const isModalSelected = !activeProvider && selectedProvider === 'modal';
 
   const configuredKeyCount = useMemo(
     () =>
@@ -247,6 +264,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
         model: saved.model,
         baseUrl: saved.baseUrl,
         localBaseUrl: saved.localBaseUrl,
+        modalBaseUrl: saved.modalBaseUrl,
         activeCustomProviderId: saved.activeCustomProviderId,
       });
       setShodanApiKey(saved.shodanApiKey);
@@ -262,6 +280,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
       nextApiKeys: ApiKeysDraft,
       nextCustomProviders: CustomProviderConfig[] = providers,
       nextDraftBaseUrl?: string,
+      nextModalBaseUrl: string = modalBaseUrl,
     ) => {
       const meta = getProviderMeta(nextProvider);
       const entry = nextBuiltInConfigs[nextProvider] ?? {
@@ -270,12 +289,19 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
       };
       const cleanLocalUrl =
         normalizeBaseUrl(nextLocalBaseUrl) || DEFAULT_LOCAL_LLM_BASE_URL;
+      const cleanModalUrl = normalizeBaseUrl(
+        nextProvider === 'modal' && nextDraftBaseUrl !== undefined
+          ? nextDraftBaseUrl
+          : nextModalBaseUrl,
+      );
       const effectiveDraftBaseUrl =
         nextDraftBaseUrl !== undefined
           ? nextDraftBaseUrl
           : nextProvider === 'local'
             ? cleanLocalUrl
-            : getProviderPresetMeta(nextProvider).defaultBaseUrl;
+            : nextProvider === 'modal'
+              ? cleanModalUrl
+              : getProviderPresetMeta(nextProvider).defaultBaseUrl;
       const persistedBaseUrl = resolvePersistedBaseUrlForBuiltIn(
         nextProvider,
         effectiveDraftBaseUrl,
@@ -286,6 +312,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
         model: entry.model.trim() || meta.defaultModel,
         baseUrl: persistedBaseUrl,
         localBaseUrl: cleanLocalUrl,
+        modalBaseUrl: cleanModalUrl,
         providerType: nextProvider === 'anthropic' ? 'anthropic' : 'openai',
         providerConfigs: nextBuiltInConfigs,
         customProviders: nextCustomProviders,
@@ -304,12 +331,77 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
         model: saved.model,
         baseUrl: saved.baseUrl,
         localBaseUrl: saved.localBaseUrl,
+        modalBaseUrl: saved.modalBaseUrl,
         activeCustomProviderId: null,
       });
       setShodanApiKey(saved.shodanApiKey);
     },
-    [providers, setModelConfig, setShodanApiKey],
+    [modalBaseUrl, providers, setModelConfig, setShodanApiKey],
   );
+
+  const handleFetchModalModels = useCallback(async () => {
+    const cleanUrl = normalizeBaseUrl(providerBaseUrl || modalBaseUrl);
+    if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
+      setModalModelsError(
+        `Enter your Modal deployment URL first (e.g., ${MODAL_BASE_URL_PLACEHOLDER}).`,
+      );
+      return;
+    }
+    setIsFetchingModalModels(true);
+    setModalModelsError(null);
+    try {
+      const models = await fetchProviderModels({
+        baseUrl: cleanUrl,
+        apiKey: builtInConfigs.modal?.apiKey ?? '',
+        providerType: 'openai',
+        timeoutMs: 60_000,
+      });
+      setModalModels(models);
+      if (models.length > 0) {
+        const currentModalModel = builtInConfigs.modal?.model?.trim() || '';
+        if (
+          !currentModalModel ||
+          !models.some((m) => m.id === currentModalModel)
+        ) {
+          const firstModelId = models[0].id;
+          const nextConfigs: Record<LlmProviderId, ProviderConfigEntry> = {
+            ...builtInConfigs,
+            modal: {
+              apiKey: builtInConfigs.modal?.apiKey ?? '',
+              model: firstModelId,
+            },
+          };
+          setBuiltInConfigs(nextConfigs);
+          syncBuiltInToStoreAndStorage(
+            'modal',
+            nextConfigs,
+            localBaseUrl,
+            apiKeysDraft,
+            providers,
+            cleanUrl,
+            cleanUrl,
+          );
+        }
+      }
+    } catch (error) {
+      setModalModels([]);
+      setModalModelsError(
+        error instanceof Error
+          ? error.message
+          : 'Failed to fetch models from Modal endpoint.',
+      );
+    } finally {
+      setIsFetchingModalModels(false);
+    }
+  }, [
+    apiKeysDraft,
+    builtInConfigs,
+    localBaseUrl,
+    modalBaseUrl,
+    providerBaseUrl,
+    providers,
+    syncBuiltInToStoreAndStorage,
+  ]);
 
   const handleFetchLocalModels = useCallback(async () => {
     setIsFetchingLocalModels(true);
@@ -549,7 +641,9 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
     const nextBaseUrl =
       providerId === 'local'
         ? localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL
-        : preset.defaultBaseUrl;
+        : providerId === 'modal'
+          ? modalBaseUrl || ''
+          : preset.defaultBaseUrl;
     const existingEntry = builtInConfigs[providerId];
     const resolvedModel = existingEntry?.model?.trim()
       ? existingEntry.model.trim()
@@ -572,6 +666,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
     setFormError(null);
     setLocalModelsError(null);
     setLocalStatusNote(null);
+    setModalModelsError(null);
     syncBuiltInToStoreAndStorage(
       providerId,
       nextConfigs,
@@ -579,6 +674,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
       apiKeysDraft,
       providers,
       nextBaseUrl,
+      providerId === 'modal' ? nextBaseUrl : modalBaseUrl,
     );
   };
 
@@ -636,6 +732,7 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
         apiKeysDraft,
         providers,
         providerBaseUrl,
+        selectedProvider === 'modal' ? providerBaseUrl : modalBaseUrl,
       );
     }
     onClose();
@@ -836,7 +933,9 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                     htmlFor={
                       selectedProvider === 'local'
                         ? 'local-base-url-input'
-                        : 'provider-base-url-input'
+                        : selectedProvider === 'modal'
+                          ? 'modal-base-url-input'
+                          : 'provider-base-url-input'
                     }
                     className="mb-1 block text-[11px] font-medium text-gray-400"
                   >
@@ -846,12 +945,16 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                     id={
                       selectedProvider === 'local'
                         ? 'local-base-url-input'
-                        : 'provider-base-url-input'
+                        : selectedProvider === 'modal'
+                          ? 'modal-base-url-input'
+                          : 'provider-base-url-input'
                     }
                     data-testid={
                       selectedProvider === 'local'
                         ? 'local-base-url-input'
-                        : 'provider-base-url-input'
+                        : selectedProvider === 'modal'
+                          ? 'modal-base-url-input'
+                          : 'provider-base-url-input'
                     }
                     type="url"
                     value={providerBaseUrl}
@@ -860,6 +963,8 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                       setProviderBaseUrl(nextUrl);
                       if (selectedProvider === 'local') {
                         setLocalBaseUrl(nextUrl);
+                      } else if (selectedProvider === 'modal') {
+                        setModalBaseUrl(nextUrl);
                       }
                       setActiveProviderId(null);
                     }}
@@ -873,22 +978,42 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                         apiKeysDraft,
                         providers,
                         providerBaseUrl,
+                        selectedProvider === 'modal'
+                          ? providerBaseUrl
+                          : modalBaseUrl,
                       )
                     }
-                    placeholder={builtInPreset.defaultBaseUrl}
+                    placeholder={
+                      builtInPreset.baseUrlPlaceholder ||
+                      builtInPreset.defaultBaseUrl
+                    }
                     spellCheck={false}
                     className="w-full rounded-md border border-gray-700 bg-gray-950 px-2.5 py-1.5 font-mono text-xs text-gray-100 placeholder:text-gray-600 focus:border-gray-500 focus:outline-none"
                   />
+                  {builtInPreset.helperLink && (
+                    <a
+                      href={builtInPreset.helperLink.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="modal-deploy-guide-link"
+                      className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-gray-400 transition-colors hover:text-gray-200 hover:underline"
+                    >
+                      <span>{builtInPreset.helperLink.label}</span>
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    </a>
+                  )}
                 </div>
 
-                {/* API Key Input (hidden when Local is selected) */}
+                {/* API Key Input (hidden when Local is selected; optional for Modal) */}
                 {selectedProvider !== 'local' && (
                   <div>
                     <label
                       htmlFor="global-provider-api-key"
                       className="mb-1 block text-[11px] font-medium text-gray-400"
                     >
-                      API Key
+                      {selectedProvider === 'modal'
+                        ? 'API Key (Optional)'
+                        : 'API Key'}
                     </label>
                     <div className="relative flex items-center">
                       <input
@@ -1325,7 +1450,9 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                     ? 'Models'
                     : isLocalSelected
                       ? 'Local Models'
-                      : `${builtInPreset.displayName} Models`}
+                      : isModalSelected
+                        ? 'Modal Serverless Models'
+                        : `${builtInPreset.displayName} Models`}
                 </span>
                 {activeProvider ? (
                   <p className="truncate font-mono text-[11px] text-gray-500">
@@ -1333,7 +1460,9 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                   </p>
                 ) : (
                   <p className="truncate font-mono text-[11px] text-gray-500">
-                    {providerBaseUrl || builtInPreset.defaultBaseUrl}
+                    {providerBaseUrl ||
+                      builtInPreset.defaultBaseUrl ||
+                      builtInPreset.baseUrlPlaceholder}
                   </p>
                 )}
               </div>
@@ -1364,6 +1493,21 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                   />
                   <span>
                     {isFetchingLocalModels ? 'Fetching...' : 'Fetch Local Models'}
+                  </span>
+                </button>
+              ) : isModalSelected ? (
+                <button
+                  type="button"
+                  onClick={() => void handleFetchModalModels()}
+                  disabled={isFetchingModalModels}
+                  data-testid="fetch-modal-models-btn"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-[11px] font-medium text-gray-100 transition-colors hover:border-gray-600 hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${isFetchingModalModels ? 'animate-spin' : ''}`}
+                  />
+                  <span>
+                    {isFetchingModalModels ? 'Fetching...' : 'Fetch Models'}
                   </span>
                 </button>
               ) : null}
@@ -1496,6 +1640,90 @@ function GlobalSettingsDialogContent({ onClose }: { onClose: () => void }) {
                         handleUpdateBuiltInField({ model: e.target.value })
                       }
                       placeholder="e.g., llama3.2, qwen2.5:14b, llava"
+                      spellCheck={false}
+                      className="w-full rounded-md border border-gray-800 bg-gray-900 px-2.5 py-1.5 font-mono text-xs text-gray-100 placeholder:text-gray-600 focus:border-gray-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              ) : isModalSelected ? (
+                <div
+                  data-testid="modal-models-panel"
+                  className="flex flex-1 flex-col gap-3"
+                >
+                  {modalModelsError && (
+                    <p
+                      role="alert"
+                      data-testid="modal-models-error"
+                      className="rounded-md border border-red-900/70 bg-red-950/30 px-2.5 py-1.5 text-[11px] text-red-300"
+                    >
+                      {modalModelsError}
+                    </p>
+                  )}
+
+                  {modalModels.length > 0 ? (
+                    <div className="min-h-[140px] max-h-52 flex-1 overflow-y-auto rounded-lg border border-gray-800 bg-gray-900/50">
+                      <ul className="divide-y divide-gray-800/80">
+                        {modalModels.map((model) => {
+                          const isSelected =
+                            currentBuiltInConfig.model === model.id;
+                          return (
+                            <li key={model.id}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateBuiltInField({ model: model.id })
+                                }
+                                data-testid={`modal-model-option-${model.id}`}
+                                className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-gray-800 text-gray-100'
+                                    : 'text-gray-300 hover:bg-gray-800/50 hover:text-gray-100'
+                                }`}
+                              >
+                                <span className="truncate font-mono text-xs">
+                                  {model.name}
+                                </span>
+                                {isSelected && (
+                                  <Check className="h-3.5 w-3.5 shrink-0 text-gray-200" />
+                                )}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ) : (
+                    <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-gray-800 bg-gray-900/40 p-5 text-center">
+                      <Server className="mb-2 h-5 w-5 text-gray-600" />
+                      <p className="text-xs font-medium text-gray-300">
+                        Self-Hosted Modal Serverless GPU
+                      </p>
+                      <p className="mt-1 max-w-xs text-[11px] text-gray-500">
+                        Paste your Modal vLLM OpenAI-compatible URL on the left,
+                        optionally add a Bearer token, and enter your deployed
+                        model ID below. Requests allow a{' '}
+                        <span className="text-gray-300">60s timeout</span> for
+                        serverless GPU cold starts.
+                      </p>
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="global-model-custom"
+                      className="mb-1 block text-[11px] font-medium text-gray-500"
+                    >
+                      Deployed Model ID
+                    </label>
+                    <input
+                      id="global-model-custom"
+                      data-testid="global-model-custom-input"
+                      type="text"
+                      value={currentBuiltInConfig.model}
+                      onChange={(e) =>
+                        handleUpdateBuiltInField({ model: e.target.value })
+                      }
+                      placeholder={builtInMeta.defaultModel}
                       spellCheck={false}
                       className="w-full rounded-md border border-gray-800 bg-gray-900 px-2.5 py-1.5 font-mono text-xs text-gray-100 placeholder:text-gray-600 focus:border-gray-600 focus:outline-none"
                     />

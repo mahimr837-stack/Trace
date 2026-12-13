@@ -20,9 +20,15 @@ export type LlmProviderId =
   | 'google'
   | 'deepseek'
   | 'mistral'
-  | 'local';
+  | 'local'
+  | 'modal';
 
 export const DEFAULT_LOCAL_LLM_BASE_URL = 'http://localhost:11434/v1';
+export const MODAL_BASE_URL_PLACEHOLDER =
+  'https://<your-username>--vllm-server.modal.run/v1';
+export const MODAL_DEPLOY_GUIDE_URL =
+  'https://modal.com/docs/guide/ex/vllm_inference';
+export const MODAL_REQUEST_TIMEOUT_MS = 60_000;
 export const LOCAL_AI_DISCLAIMER =
   'Requires Ollama or LM Studio running on your machine. Best for PCs with dedicated GPUs.';
 export const UNCENSORED_PROVIDER_HELPER_TEXT =
@@ -204,6 +210,20 @@ export const LLM_PROVIDERS: readonly LlmProviderMeta[] = [
     description:
       'Optional local LLM inference via Ollama or LM Studio using the OpenAI-compatible /v1/chat/completions API.',
   },
+  {
+    id: 'modal',
+    name: 'Modal (Self-Hosted Cloud)',
+    envVarName: 'MODAL_API_KEY',
+    endpointLabel: '/api/llm/complete (Modal Serverless OpenAI-compatible)',
+    endpointUrl: null,
+    consoleUrl: MODAL_DEPLOY_GUIDE_URL,
+    defaultModel: 'meta-llama/Meta-Llama-3-70B-Instruct',
+    models: [],
+    keyPlaceholder: 'Bearer token (optional)',
+    supportsVision: true,
+    description:
+      'Self-hosted serverless GPU endpoint on Modal exposing an OpenAI-compatible /v1/chat/completions API (60s cold-start timeout).',
+  },
 ] as const;
 
 export const NON_VISION_MODEL_WARNING =
@@ -271,6 +291,11 @@ export interface ProviderPresetMeta {
   id: LlmProviderId;
   displayName: string;
   defaultBaseUrl: string;
+  baseUrlPlaceholder?: string;
+  helperLink?: {
+    label: string;
+    url: string;
+  };
   suggestedModels: readonly SuggestedModelOption[];
 }
 
@@ -384,12 +409,24 @@ export const GLOBAL_SETTINGS_PROVIDER_GROUPS: readonly ProviderGroupMeta[] = [
   },
   {
     id: 'local',
-    label: 'Local',
+    label: 'Local & Custom',
     providers: [
       {
         id: 'local',
         displayName: 'Local (Ollama / LM Studio)',
         defaultBaseUrl: DEFAULT_LOCAL_LLM_BASE_URL,
+        baseUrlPlaceholder: DEFAULT_LOCAL_LLM_BASE_URL,
+        suggestedModels: [],
+      },
+      {
+        id: 'modal',
+        displayName: 'Modal (Self-Hosted Cloud)',
+        defaultBaseUrl: '',
+        baseUrlPlaceholder: MODAL_BASE_URL_PLACEHOLDER,
+        helperLink: {
+          label: 'How to deploy with Modal',
+          url: MODAL_DEPLOY_GUIDE_URL,
+        },
         suggestedModels: [],
       },
     ],
@@ -571,7 +608,14 @@ export function parseAvailableModelsResponse(
  * DeepSeek, Mistral, or any custom OpenAI-compatible provider baseUrl (e.g., Ollama, LM Studio, Groq).
  */
 export function buildOpenAiCompatibleRequest(params: {
-  provider: 'openai' | 'openrouter' | 'abliteration' | 'deepseek' | 'mistral' | 'local';
+  provider:
+    | 'openai'
+    | 'openrouter'
+    | 'abliteration'
+    | 'deepseek'
+    | 'mistral'
+    | 'local'
+    | 'modal';
   apiKey: string;
   model: string;
   promptText: string;
@@ -594,9 +638,11 @@ export function buildOpenAiCompatibleRequest(params: {
   const url =
     provider === 'local'
       ? resolveLocalChatCompletionsUrl(baseUrl || DEFAULT_LOCAL_LLM_BASE_URL)
-      : baseUrl?.trim()
-        ? resolveOpenAiChatCompletionsUrl(baseUrl)
-        : meta.endpointUrl!;
+      : provider === 'modal'
+        ? resolveLocalChatCompletionsUrl(baseUrl || '')
+        : baseUrl?.trim()
+          ? resolveOpenAiChatCompletionsUrl(baseUrl)
+          : meta.endpointUrl!;
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -607,6 +653,7 @@ export function buildOpenAiCompatibleRequest(params: {
 
   if (
     provider !== 'local' &&
+    provider !== 'modal' &&
     (provider === 'openrouter' || url.toLowerCase().includes('openrouter.ai'))
   ) {
     if (origin) {
@@ -616,7 +663,9 @@ export function buildOpenAiCompatibleRequest(params: {
   }
 
   const supportsVision =
-    provider === 'local' || baseUrl?.trim() ? true : meta.supportsVision;
+    provider === 'local' || provider === 'modal' || baseUrl?.trim()
+      ? true
+      : meta.supportsVision;
 
   let content: string | OpenAiContentPart[];
   if (images.length > 0 && supportsVision) {
@@ -887,6 +936,7 @@ export function buildLlmProxyRequest(params: {
   const activeCustom = getActiveCustomProvider(globalSettings);
   const resolvedProvider = params.provider ?? globalSettings.provider;
   const isLocalProvider = resolvedProvider === 'local';
+  const isModalProvider = resolvedProvider === 'modal';
 
   const resolvedBaseUrl = isLocalProvider
     ? normalizeBaseUrl(
@@ -895,35 +945,51 @@ export function buildLlmProxyRequest(params: {
           globalSettings.baseUrl ||
           DEFAULT_LOCAL_LLM_BASE_URL,
       )
-    : params.baseUrl !== undefined
-      ? normalizeBaseUrl(params.baseUrl)
-      : activeCustom?.baseUrl || globalSettings.baseUrl || '';
-  const resolvedProviderType: CustomProviderType | undefined = isLocalProvider
-    ? undefined
-    : params.providerType ??
-      (resolvedBaseUrl
-        ? activeCustom?.providerType || globalSettings.providerType || 'openai'
-        : undefined);
+    : isModalProvider
+      ? normalizeBaseUrl(
+          params.baseUrl?.trim() ||
+            globalSettings.modalBaseUrl ||
+            globalSettings.baseUrl ||
+            '',
+        )
+      : params.baseUrl !== undefined
+        ? normalizeBaseUrl(params.baseUrl)
+        : activeCustom?.baseUrl || globalSettings.baseUrl || '';
+  const resolvedProviderType: CustomProviderType | undefined =
+    isLocalProvider || isModalProvider
+      ? undefined
+      : params.providerType ??
+        (resolvedBaseUrl
+          ? activeCustom?.providerType || globalSettings.providerType || 'openai'
+          : undefined);
 
   const rawModel =
     params.model ??
     (isLocalProvider
       ? globalSettings.providerConfigs.local?.model || globalSettings.model
-      : activeCustom?.model ?? globalSettings.model) ??
+      : isModalProvider
+        ? globalSettings.providerConfigs.modal?.model || globalSettings.model
+        : activeCustom?.model ?? globalSettings.model) ??
     '';
   const resolvedModel =
-    isLocalProvider || resolvedBaseUrl
+    isLocalProvider || isModalProvider || resolvedBaseUrl
       ? rawModel.trim() || getProviderMeta(resolvedProvider).defaultModel
       : normalizeProviderModel(resolvedProvider, rawModel);
 
   const resolvedApiKey = isLocalProvider
     ? ''
     : params.apiKey?.trim() ||
+      (isModalProvider
+        ? globalSettings.providerConfigs.modal?.apiKey?.trim() || ''
+        : '') ||
       (resolvedBaseUrl ? activeCustom?.apiKey?.trim() || '' : '') ||
       getGlobalApiKey(resolvedProvider);
 
   return {
-    url: isLocalProvider ? '/api/llm/complete' : '/api/llm/generate',
+    url:
+      isLocalProvider || isModalProvider
+        ? '/api/llm/complete'
+        : '/api/llm/generate',
     headers: {
       'Content-Type': 'application/json',
       ...(resolvedApiKey ? { 'x-api-key': resolvedApiKey } : {}),
@@ -1145,6 +1211,7 @@ export async function runMultiProviderAnalysis(params: {
   const activeCustom = getActiveCustomProvider(globalSettings);
   const provider = params.provider ?? globalSettings.provider;
   const isLocalProvider = provider === 'local';
+  const isModalProvider = provider === 'modal';
   const meta = getProviderMeta(provider);
   const resolvedBaseUrl = isLocalProvider
     ? normalizeBaseUrl(
@@ -1153,40 +1220,56 @@ export async function runMultiProviderAnalysis(params: {
           globalSettings.baseUrl ||
           DEFAULT_LOCAL_LLM_BASE_URL,
       )
-    : params.baseUrl !== undefined
-      ? normalizeBaseUrl(params.baseUrl)
-      : activeCustom?.baseUrl || globalSettings.baseUrl || '';
-  const resolvedProviderType: CustomProviderType | undefined = isLocalProvider
-    ? undefined
-    : params.providerType ??
-      (resolvedBaseUrl
-        ? activeCustom?.providerType || globalSettings.providerType || 'openai'
-        : undefined);
+    : isModalProvider
+      ? normalizeBaseUrl(
+          params.baseUrl?.trim() ||
+            globalSettings.modalBaseUrl ||
+            globalSettings.baseUrl ||
+            '',
+        )
+      : params.baseUrl !== undefined
+        ? normalizeBaseUrl(params.baseUrl)
+        : activeCustom?.baseUrl || globalSettings.baseUrl || '';
+  const resolvedProviderType: CustomProviderType | undefined =
+    isLocalProvider || isModalProvider
+      ? undefined
+      : params.providerType ??
+        (resolvedBaseUrl
+          ? activeCustom?.providerType || globalSettings.providerType || 'openai'
+          : undefined);
 
   const rawModel =
     params.model ??
     (isLocalProvider
       ? globalSettings.providerConfigs.local?.model || globalSettings.model
-      : activeCustom?.model ?? globalSettings.model) ??
+      : isModalProvider
+        ? globalSettings.providerConfigs.modal?.model || globalSettings.model
+        : activeCustom?.model ?? globalSettings.model) ??
     '';
   const model =
-    isLocalProvider || resolvedBaseUrl
+    isLocalProvider || isModalProvider || resolvedBaseUrl
       ? rawModel.trim() || meta.defaultModel
       : normalizeProviderModel(provider, rawModel);
   const resolvedApiKey = isLocalProvider
     ? ''
     : params.apiKey?.trim() ||
+      (isModalProvider
+        ? globalSettings.providerConfigs.modal?.apiKey?.trim() || ''
+        : '') ||
       (resolvedBaseUrl ? activeCustom?.apiKey?.trim() || '' : '') ||
       getGlobalApiKey(provider);
 
-  const displayName = isLocalProvider
-    ? meta.name
-    : activeCustom?.name || meta.name;
+  const displayName =
+    isLocalProvider || isModalProvider
+      ? meta.name
+      : activeCustom?.name || meta.name;
 
   if (
     params.images.length > 0 &&
     !isVisionCapableModel(
-      isLocalProvider || resolvedBaseUrl ? 'openai' : provider,
+      isLocalProvider || isModalProvider || resolvedBaseUrl
+        ? 'openai'
+        : provider,
       model,
     )
   ) {
@@ -1205,7 +1288,9 @@ export async function runMultiProviderAnalysis(params: {
   });
 
   const fetchFn = params.fetchImpl ?? fetch;
-  const timeoutMs = params.timeoutMs ?? CLIENT_AI_TIMEOUT_MS;
+  const timeoutMs =
+    params.timeoutMs ??
+    (isModalProvider ? MODAL_REQUEST_TIMEOUT_MS + 5_000 : CLIENT_AI_TIMEOUT_MS);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 

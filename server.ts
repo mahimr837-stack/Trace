@@ -22,6 +22,7 @@ import {
   LLM_PROVIDERS,
   LOCAL_AI_CONNECTION_ERROR_CODE,
   LOCAL_AI_CONNECTION_ERROR_MESSAGE,
+  MODAL_REQUEST_TIMEOUT_MS,
   normalizeProviderModel,
   parseAvailableModelsResponse,
   readApiErrorMessage,
@@ -326,6 +327,7 @@ const PROVIDER_ENV_KEYS: Record<LlmProviderId, string> = {
   deepseek: 'DEEPSEEK_API_KEY',
   mistral: 'MISTRAL_API_KEY',
   local: 'LOCAL_LLM_BASE_URL',
+  modal: 'MODAL_API_KEY',
 };
 
 class LocalAiUnavailableError extends Error {
@@ -1008,6 +1010,56 @@ async function executeProviderGeneration(params: {
     );
   }
 
+  if (provider === 'modal') {
+    if (!cleanBaseUrl) {
+      throw new Error(
+        'Modal Base URL is required (e.g., https://<your-username>--vllm-server.modal.run/v1).',
+      );
+    }
+    const targetUrl = resolveLocalChatCompletionsUrl(cleanBaseUrl);
+    const resolvedModalModel =
+      model.trim() || getProviderMeta('modal').defaultModel;
+    const optionalBearerKey =
+      resolveEffectiveApiKey(apiKey, 'MODAL_API_KEY') || '';
+    const spec = buildOpenAiCompatibleRequest({
+      provider: 'modal',
+      apiKey: optionalBearerKey,
+      model: resolvedModalModel,
+      promptText,
+      images,
+      systemPrompt,
+      baseUrl: cleanBaseUrl,
+    });
+    const requestBody =
+      Array.isArray(messages) && messages.length > 0 && !promptText
+        ? {
+            model: resolvedModalModel,
+            messages,
+          }
+        : spec.body;
+
+    // 60-second AbortController timeout to accommodate serverless GPU cold starts on Modal
+    const upstreamRes = await fetchWithTimeout(
+      targetUrl,
+      {
+        method: 'POST',
+        headers: spec.headers,
+        body: JSON.stringify(requestBody),
+      },
+      MODAL_REQUEST_TIMEOUT_MS,
+      'Modal Serverless',
+      'Modal serverless endpoint timed out after 60 seconds (GPU cold start may still be booting).',
+    );
+    const json = (await upstreamRes.json().catch(() => null)) as unknown;
+    if (!upstreamRes.ok) {
+      throw new Error(readApiErrorMessage(json, upstreamRes.status));
+    }
+    return (
+      extractOpenAiResponseText(json) ||
+      'Modal returned an empty response for this inspection.'
+    );
+  }
+
   if (cleanBaseUrl) {
     const resolvedType: CustomProviderType =
       providerType === 'anthropic' ? 'anthropic' : 'openai';
@@ -1466,7 +1518,10 @@ export async function startServer() {
         ? body.provider
         : 'google';
 
-    if (!promptText && !(providerId === 'local' && rawMessages && rawMessages.length > 0)) {
+    if (
+      !promptText &&
+      !((providerId === 'local' || providerId === 'modal') && rawMessages && rawMessages.length > 0)
+    ) {
       res.status(400).json({ error: 'promptText is required.' });
       return;
     }
@@ -1528,6 +1583,58 @@ export async function startServer() {
         );
         console.error(
           `[api] POST ${req.path} failed (status=${formatted.status}, provider=local, model=${resolvedLocalModel}): ${formatted.message}`,
+        );
+        res.status(formatted.status).json({
+          error: formatted.message,
+          ...(formatted.code ? { code: formatted.code } : {}),
+        });
+      }
+      return;
+    }
+
+    if (providerId === 'modal') {
+      if (!customBaseUrl) {
+        res.status(400).json({
+          error:
+            'Modal Base URL is required (e.g., https://<your-username>--vllm-server.modal.run/v1).',
+        });
+        return;
+      }
+      const rawModel = typeof body.model === 'string' ? body.model.trim() : '';
+      const resolvedModalModel =
+        rawModel || getProviderMeta('modal').defaultModel;
+      const systemPrompt =
+        typeof body.systemPrompt === 'string' ? body.systemPrompt.trim() : '';
+      const images = sanitizeInlineImages(body.images);
+      const requestApiKey = extractRequestApiKey(req, body.apiKey);
+
+      console.log(
+        `[api] POST ${req.path} received (provider=modal, model=${resolvedModalModel}, baseUrl=${customBaseUrl}, auth=${requestApiKey ? 'bearer' : 'none'}, timeoutMs=${MODAL_REQUEST_TIMEOUT_MS}, images=${images.length}, promptChars=${promptText.length})`,
+      );
+
+      try {
+        const text = await executeProviderGeneration({
+          provider: 'modal',
+          apiKey: requestApiKey,
+          baseUrl: customBaseUrl,
+          model: resolvedModalModel,
+          promptText,
+          messages: rawMessages,
+          images,
+          systemPrompt,
+        });
+        console.log(
+          `[api] POST ${req.path} succeeded (provider=modal, model=${resolvedModalModel}, responseChars=${text.length})`,
+        );
+        res.json({ text });
+      } catch (error) {
+        const formatted = formatServerProviderError(
+          'Modal Serverless',
+          'MODAL_API_KEY',
+          error,
+        );
+        console.error(
+          `[api] POST ${req.path} failed (status=${formatted.status}, provider=modal, model=${resolvedModalModel}): ${formatted.message}`,
         );
         res.status(formatted.status).json({
           error: formatted.message,

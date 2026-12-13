@@ -724,6 +724,7 @@ interface CanvasState {
     model: string;
     baseUrl?: string;
     localBaseUrl?: string;
+    modalBaseUrl?: string;
     activeCustomProviderId?: string | null;
   }) => void;
   setShodanApiKey: (shodanApiKey: string) => void;
@@ -1883,6 +1884,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     model,
     baseUrl,
     localBaseUrl,
+    modalBaseUrl,
     activeCustomProviderId,
   }) =>
     set((state) => {
@@ -1897,6 +1899,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         model,
         ...(baseUrl !== undefined ? { baseUrl } : {}),
         ...(localBaseUrl !== undefined ? { localBaseUrl } : {}),
+        ...(modalBaseUrl !== undefined ? { modalBaseUrl } : {}),
         ...(activeCustomProviderId !== undefined
           ? { activeCustomProviderId }
           : {}),

@@ -11,6 +11,7 @@ export const GLOBAL_PROVIDER_STORAGE_KEY = 'traceboard_provider';
 export const GLOBAL_API_KEY_STORAGE_KEY = 'traceboard_api_key';
 export const GLOBAL_MODEL_STORAGE_KEY = 'traceboard_model';
 export const GLOBAL_LOCAL_BASE_URL_STORAGE_KEY = 'traceboard_local_base_url';
+export const GLOBAL_MODAL_BASE_URL_STORAGE_KEY = 'traceboard_modal_base_url';
 export const GLOBAL_SHODAN_KEY_STORAGE_KEY = 'traceboard_shodan_api_key';
 export const GLOBAL_VT_KEY_STORAGE_KEY = 'traceboard_virustotal_api_key';
 export const GLOBAL_INTELX_KEY_STORAGE_KEY = 'traceboard_intelx_api_key';
@@ -82,6 +83,7 @@ export interface GlobalSettingsState {
   model: string;
   baseUrl: string;
   localBaseUrl: string;
+  modalBaseUrl: string;
   providerType: CustomProviderType;
   shodanApiKey: string;
   virusTotalKey: string;
@@ -119,6 +121,7 @@ export function inferLegacyProviderIdFromCustom(
   const lower = custom.baseUrl.toLowerCase();
   if (lower.includes('openrouter.ai')) return 'openrouter';
   if (lower.includes('abliteration.ai')) return 'abliteration';
+  if (lower.includes('modal.run')) return 'modal';
   if (lower.includes('deepseek.com')) return 'deepseek';
   if (lower.includes('mistral.ai')) return 'mistral';
   if (lower.includes('generativelanguage.googleapis.com')) return 'google';
@@ -201,6 +204,7 @@ export function readGlobalSettings(): GlobalSettingsState {
       model: defaultMeta.defaultModel,
       baseUrl: '',
       localBaseUrl: DEFAULT_LOCAL_LLM_BASE_URL,
+      modalBaseUrl: '',
       providerType: 'openai',
       shodanApiKey: '',
       virusTotalKey: '',
@@ -220,6 +224,7 @@ export function readGlobalSettings(): GlobalSettingsState {
   let activeModel = defaultMeta.defaultModel;
   let activeBaseUrl = '';
   let localBaseUrl = DEFAULT_LOCAL_LLM_BASE_URL;
+  let modalBaseUrl = '';
   let activeProviderType: CustomProviderType = 'openai';
   let shodanApiKey = '';
   let virusTotalKey = '';
@@ -311,6 +316,9 @@ export function readGlobalSettings(): GlobalSettingsState {
         if (typeof parsed.localBaseUrl === 'string' && parsed.localBaseUrl.trim()) {
           localBaseUrl = normalizeBaseUrl(parsed.localBaseUrl);
         }
+        if (typeof parsed.modalBaseUrl === 'string' && parsed.modalBaseUrl.trim()) {
+          modalBaseUrl = normalizeBaseUrl(parsed.modalBaseUrl);
+        }
         if (isValidCustomProviderType(parsed.providerType)) {
           activeProviderType = parsed.providerType;
         }
@@ -372,6 +380,14 @@ export function readGlobalSettings(): GlobalSettingsState {
       localBaseUrl === DEFAULT_LOCAL_LLM_BASE_URL
     ) {
       localBaseUrl = normalizeBaseUrl(directLocalBaseUrl);
+    }
+    const directModalBaseUrl = storage.getItem(GLOBAL_MODAL_BASE_URL_STORAGE_KEY);
+    if (
+      typeof directModalBaseUrl === 'string' &&
+      directModalBaseUrl.trim() &&
+      !modalBaseUrl
+    ) {
+      modalBaseUrl = normalizeBaseUrl(directModalBaseUrl);
     }
     const directShodanKey = storage.getItem(GLOBAL_SHODAN_KEY_STORAGE_KEY);
     if (
@@ -458,6 +474,9 @@ export function readGlobalSettings(): GlobalSettingsState {
       activeApiKey = '';
       activeBaseUrl = activeBaseUrl || localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL;
       localBaseUrl = activeBaseUrl;
+    } else if (activeProvider === 'modal') {
+      activeBaseUrl = activeBaseUrl || modalBaseUrl;
+      modalBaseUrl = activeBaseUrl;
     }
   }
 
@@ -467,6 +486,7 @@ export function readGlobalSettings(): GlobalSettingsState {
     model: activeModel,
     baseUrl: activeBaseUrl,
     localBaseUrl,
+    modalBaseUrl,
     providerType: activeProviderType,
     shodanApiKey,
     virusTotalKey,
@@ -492,6 +512,10 @@ function persistGlobalSettingsState(nextState: GlobalSettingsState): void {
     storage.setItem(
       GLOBAL_LOCAL_BASE_URL_STORAGE_KEY,
       nextState.localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL,
+    );
+    storage.setItem(
+      GLOBAL_MODAL_BASE_URL_STORAGE_KEY,
+      nextState.modalBaseUrl || '',
     );
     storage.setItem(GLOBAL_SHODAN_KEY_STORAGE_KEY, nextState.shodanApiKey);
     storage.setItem(GLOBAL_VT_KEY_STORAGE_KEY, nextState.virusTotalKey);
@@ -611,6 +635,7 @@ export function saveCustomProviders(input: {
     model: nextModel,
     baseUrl: nextBaseUrl,
     localBaseUrl: current.localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL,
+    modalBaseUrl: current.modalBaseUrl || '',
     providerType: nextProviderType,
     shodanApiKey,
     virusTotalKey,
@@ -637,6 +662,7 @@ export function saveGlobalSettings(input: {
   model?: string;
   baseUrl?: string;
   localBaseUrl?: string;
+  modalBaseUrl?: string;
   providerType?: CustomProviderType;
   shodanApiKey?: string;
   virusTotalKey?: string;
@@ -702,7 +728,7 @@ export function saveGlobalSettings(input: {
   const activeCustomProviderId =
     input.activeCustomProviderId !== undefined
       ? input.activeCustomProviderId
-      : provider === 'local'
+      : provider === 'local' || provider === 'modal'
         ? null
         : input.baseUrl !== undefined
           ? current.activeCustomProviderId
@@ -717,14 +743,23 @@ export function saveGlobalSettings(input: {
         ? normalizeBaseUrl(input.baseUrl)
         : current.localBaseUrl || DEFAULT_LOCAL_LLM_BASE_URL;
 
+  const modalBaseUrl =
+    typeof input.modalBaseUrl === 'string'
+      ? normalizeBaseUrl(input.modalBaseUrl)
+      : provider === 'modal' && typeof input.baseUrl === 'string'
+        ? normalizeBaseUrl(input.baseUrl)
+        : current.modalBaseUrl || '';
+
   const baseUrl =
     provider === 'local'
       ? localBaseUrl
-      : typeof input.baseUrl === 'string'
-        ? normalizeBaseUrl(input.baseUrl)
-        : activeCustomProviderId
-          ? current.baseUrl
-          : '';
+      : provider === 'modal'
+        ? modalBaseUrl
+        : typeof input.baseUrl === 'string'
+          ? normalizeBaseUrl(input.baseUrl)
+          : activeCustomProviderId
+            ? current.baseUrl
+            : '';
   const providerType: CustomProviderType = isValidCustomProviderType(
     input.providerType,
   )
@@ -748,6 +783,7 @@ export function saveGlobalSettings(input: {
     model,
     baseUrl,
     localBaseUrl,
+    modalBaseUrl,
     providerType,
     shodanApiKey,
     virusTotalKey,
@@ -828,6 +864,7 @@ export function saveGlobalOsintApiKeys(keys: {
     model: current.model,
     baseUrl: current.baseUrl,
     localBaseUrl: current.localBaseUrl,
+    modalBaseUrl: current.modalBaseUrl,
     providerType: current.providerType,
     shodanApiKey:
       keys.shodanApiKey !== undefined

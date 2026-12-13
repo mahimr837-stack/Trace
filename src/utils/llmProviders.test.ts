@@ -15,13 +15,16 @@ import {
   LLM_PROVIDERS,
   LOCAL_AI_CONNECTION_ERROR_CODE,
   LOCAL_AI_CONNECTION_ERROR_MESSAGE,
+  MODAL_BASE_URL_PLACEHOLDER,
+  MODAL_DEPLOY_GUIDE_URL,
+  MODAL_REQUEST_TIMEOUT_MS,
   resolveLocalChatCompletionsUrl,
   resolveLocalTagsUrl,
   runMultiProviderAnalysis,
 } from './llmProviders';
 import { clearAllToasts, getActiveToasts } from './toast';
 
-test('lists all eight expected LLM providers with server environment variable names', () => {
+test('lists all nine expected LLM providers with server environment variable names', () => {
   assert.deepEqual(
     LLM_PROVIDERS.map((p) => p.name),
     [
@@ -33,6 +36,7 @@ test('lists all eight expected LLM providers with server environment variable na
       'DeepSeek',
       'Mistral',
       'Local (Ollama / LM Studio)',
+      'Modal (Self-Hosted Cloud)',
     ],
   );
   assert.deepEqual(
@@ -46,6 +50,7 @@ test('lists all eight expected LLM providers with server environment variable na
       'DEEPSEEK_API_KEY',
       'MISTRAL_API_KEY',
       'LOCAL_LLM_BASE_URL',
+      'MODAL_API_KEY',
     ],
   );
   for (const provider of LLM_PROVIDERS) {
@@ -72,9 +77,9 @@ test('groups Global Settings providers with Uncensored & Abliterated first and e
         providers: ['Google (Gemini)', 'OpenAI', 'Anthropic'],
       },
       {
-        label: 'Local',
+        label: 'Local & Custom',
         badge: null,
-        providers: ['Local (Ollama / LM Studio)'],
+        providers: ['Local (Ollama / LM Studio)', 'Modal (Self-Hosted Cloud)'],
       },
     ],
   );
@@ -119,6 +124,58 @@ test('groups Global Settings providers with Uncensored & Abliterated first and e
     'https://api.abliteration.ai/v1/chat/completions',
   );
   assert.equal(abliterationSpec.headers.Authorization, 'Bearer sk-ablit-test');
+
+  const modalPreset = getProviderPresetMeta('modal');
+  assert.equal(modalPreset.displayName, 'Modal (Self-Hosted Cloud)');
+  assert.equal(modalPreset.baseUrlPlaceholder, MODAL_BASE_URL_PLACEHOLDER);
+  assert.deepEqual(modalPreset.helperLink, {
+    label: 'How to deploy with Modal',
+    url: MODAL_DEPLOY_GUIDE_URL,
+  });
+  assert.equal(MODAL_REQUEST_TIMEOUT_MS, 60_000);
+
+  // Modal OpenAI-compatible payload without auth
+  const modalPublicSpec = buildOpenAiCompatibleRequest({
+    provider: 'modal',
+    apiKey: '',
+    model: 'meta-llama/Meta-Llama-3-70B-Instruct',
+    promptText: 'Summarize host findings.',
+    images: [],
+    baseUrl: 'https://alice--vllm-server.modal.run/v1',
+  });
+  assert.equal(
+    modalPublicSpec.url,
+    'https://alice--vllm-server.modal.run/v1/chat/completions',
+  );
+  assert.equal('Authorization' in modalPublicSpec.headers, false);
+
+  // Modal OpenAI-compatible payload with optional bearer token
+  const modalAuthedSpec = buildOpenAiCompatibleRequest({
+    provider: 'modal',
+    apiKey: 'modal-secret-token',
+    model: 'meta-llama/Meta-Llama-3-70B-Instruct',
+    promptText: 'Summarize host findings.',
+    images: [],
+    baseUrl: 'https://alice--vllm-server.modal.run/v1',
+  });
+  assert.equal(
+    modalAuthedSpec.headers.Authorization,
+    'Bearer modal-secret-token',
+  );
+
+  const modalProxySpec = buildLlmProxyRequest({
+    provider: 'modal',
+    baseUrl: 'https://alice--vllm-server.modal.run/v1',
+    model: 'meta-llama/Meta-Llama-3-70B-Instruct',
+    promptText: 'Inspect infrastructure.',
+    images: [],
+  });
+  assert.equal(modalProxySpec.url, '/api/llm/complete');
+  assert.equal(modalProxySpec.body.provider, 'modal');
+  assert.equal(
+    modalProxySpec.body.baseUrl,
+    'https://alice--vllm-server.modal.run/v1',
+  );
 });
 
 test('builds unified server-side LLM proxy request payload without client API key headers', () => {

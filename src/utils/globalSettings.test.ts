@@ -641,5 +641,30 @@ test('supports optional Local AI provider settings while keeping Google as the d
   assert.equal(googleSettings.baseUrl, '');
   assert.equal(googleSettings.localBaseUrl, 'http://localhost:1234/v1');
 
+  // Switch to Modal (Self-Hosted Cloud) and verify modalBaseUrl persistence
+  const { GLOBAL_MODAL_BASE_URL_STORAGE_KEY } = await import('./globalSettings');
+  saveGlobalSettings({
+    provider: 'modal',
+    apiKey: 'modal-optional-token',
+    model: 'meta-llama/Meta-Llama-3-70B-Instruct',
+    modalBaseUrl: 'https://alice--vllm-server.modal.run/v1/',
+  });
+  const modalSettings = readGlobalSettings();
+  assert.equal(modalSettings.provider, 'modal');
+  assert.equal(modalSettings.apiKey, 'modal-optional-token');
+  assert.equal(modalSettings.model, 'meta-llama/Meta-Llama-3-70B-Instruct');
+  assert.equal(
+    modalSettings.modalBaseUrl,
+    'https://alice--vllm-server.modal.run/v1',
+  );
+  assert.equal(
+    modalSettings.baseUrl,
+    'https://alice--vllm-server.modal.run/v1',
+  );
+  assert.equal(
+    mockStorage.getItem(GLOBAL_MODAL_BASE_URL_STORAGE_KEY),
+    'https://alice--vllm-server.modal.run/v1',
+  );
+
   mockStorage.clear();
 });
