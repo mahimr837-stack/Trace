@@ -68,6 +68,7 @@ import {
   type IdentityQueryType,
 } from './src/utils/identitySearch';
 import {
+  runIdentityCorrelationPipeline,
   runSherlockScan,
   SHERLOCK_SOURCE_LABEL,
 } from './src/utils/sherlockEngine';
@@ -2409,22 +2410,33 @@ export async function startServer() {
     );
 
     try {
+      const t0 = Date.now();
       const scan = await runSherlockScan(sanitized.normalized, {
         type: queryType,
       });
+      const { correlation, avatarFetchFailures } =
+        await runIdentityCorrelationPipeline({
+          rawQuery: sanitized.normalized,
+          queryType,
+          results: scan.results,
+        });
+      const totalDurationMs = Math.max(scan.durationMs ?? 0, Date.now() - t0);
+
       console.log(
-        `[api] POST /api/osint/identity-search succeeded (type=${queryType}, checked=${scan.summary.total}, found=${scan.summary.found}, blocked=${scan.summary.blocked}, durationMs=${scan.durationMs})`,
+        `[api] POST /api/osint/identity-search succeeded (type=${queryType}, checked=${scan.summary.total}, found=${scan.summary.found}, blocked=${scan.summary.blocked}, linkage=${correlation.linkageLabel}/${correlation.linkageScore}, avatarGroups=${correlation.avatarGroups.length}, durationMs=${totalDurationMs})`,
       );
       res.json({
         query: scan.query,
         summary: scan.summary,
-        durationMs: scan.durationMs,
+        durationMs: totalDurationMs,
         metadata: scan.metadata ?? {
           collectionTime: new Date().toISOString(),
           observation: 'RETRIEVED',
           confidence: 'LOW',
           source: SHERLOCK_SOURCE_LABEL,
         },
+        correlation,
+        avatarFetchFailures,
         results: scan.results,
       });
     } catch (error) {

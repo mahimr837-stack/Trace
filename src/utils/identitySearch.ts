@@ -1,4 +1,13 @@
 import type { IntelConfidence, IntelMetadata } from '../types/osint';
+import type {
+  IdentityCorrelationResult,
+} from './identityCorrelation';
+
+export interface IdentityAvatarFetchFailure {
+  site: string;
+  avatarUrl: string;
+  reason: string;
+}
 
 export type IdentityQueryType = 'username' | 'email';
 
@@ -32,6 +41,8 @@ export interface IdentityScanResponse {
   summary: IdentityScanSummary;
   durationMs?: number;
   metadata?: IntelMetadata;
+  correlation?: IdentityCorrelationResult;
+  avatarFetchFailures?: IdentityAvatarFetchFailure[];
   results: IdentitySearchResultItem[];
 }
 
@@ -356,6 +367,15 @@ export async function runBackendIdentitySearch(params: {
         ? (payload.metadata as IntelMetadata)
         : undefined;
 
+    const correlation =
+      payload.correlation && typeof payload.correlation === 'object'
+        ? (payload.correlation as IdentityCorrelationResult)
+        : undefined;
+
+    const avatarFetchFailures = Array.isArray(payload.avatarFetchFailures)
+      ? (payload.avatarFetchFailures as IdentityAvatarFetchFailure[])
+      : undefined;
+
     return {
       query:
         typeof payload.query === 'string'
@@ -364,6 +384,8 @@ export async function runBackendIdentitySearch(params: {
       summary,
       durationMs,
       metadata,
+      ...(correlation ? { correlation } : {}),
+      ...(avatarFetchFailures ? { avatarFetchFailures } : {}),
       results,
     };
   }

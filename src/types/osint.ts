@@ -15,10 +15,12 @@ import type {
 import type { FaceBoundingBox } from '../utils/faceDetectionHelpers';
 import type { ReverseImageSearchResult } from '../utils/reverseSearch';
 import type {
+  IdentityAvatarFetchFailure,
   IdentityQueryType,
   IdentityScanSummary,
   IdentitySearchResultItem,
 } from '../utils/identitySearch';
+import type { IdentityCorrelationResult } from '../utils/identityCorrelation';
 import type { DomainDnsRecords } from '../utils/domainRecon';
 import type { BreachQueryType, BreachRecord } from '../utils/breachIntel';
 import type { CryptoNetwork, CryptoReconResult } from '../utils/cryptoRecon';
@@ -313,6 +315,8 @@ export interface IdentityNodeData {
   lastCheckedQuery?: string | null;
   summary?: IdentityScanSummary | null;
   durationMs?: number | null;
+  correlation?: IdentityCorrelationResult | null;
+  avatarFetchFailures?: IdentityAvatarFetchFailure[];
   results: IdentitySearchResultItem[];
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;

@@ -17,6 +17,10 @@ import {
   type IdentityQueryType,
   type IdentitySearchResultItem,
 } from '../../utils/identitySearch';
+import {
+  computeIdentityCorrelation,
+  type IdentityLinkageLabel,
+} from '../../utils/identityCorrelation';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
 import { IntelProvenanceBadge } from './IntelProvenanceBadge';
@@ -46,6 +50,7 @@ export function IdentityNode({
 
   const [enumError, setEnumError] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [avatarGroupsExpanded, setAvatarGroupsExpanded] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<
     Record<ResultGroupKey, boolean>
   >({
@@ -76,6 +81,40 @@ export function IdentityNode({
     () => data.summary ?? computeIdentityScanSummary(data.results),
     [data.results, data.summary],
   );
+
+  const correlation = useMemo(
+    () =>
+      data.correlation ??
+      computeIdentityCorrelation({
+        results: data.results,
+        extractedProfileCount: 0,
+      }),
+    [data.correlation, data.results],
+  );
+
+  const clusterEntries = useMemo(() => {
+    const entries = Object.entries(correlation.clusters ?? {}).filter(
+      (pair): pair is [string, number] =>
+        typeof pair[1] === 'number' && pair[1] > 0,
+    );
+    return entries.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [correlation.clusters]);
+
+  const maxClusterCount = useMemo(
+    () =>
+      clusterEntries.reduce((max, [, count]) => (count > max ? count : max), 1),
+    [clusterEntries],
+  );
+
+  const linkageBadgeClass = (label: IdentityLinkageLabel): string => {
+    if (label === 'STRONG') {
+      return 'border-emerald-800/80 bg-emerald-950/60 text-emerald-300';
+    }
+    if (label === 'MODERATE') {
+      return 'border-amber-800/80 bg-amber-950/60 text-amber-300';
+    }
+    return 'border-gray-700 bg-gray-900 text-gray-400';
+  };
 
   const actionableCount = groupedResults.found.length + groupedResults.blocked.length;
 
@@ -240,6 +279,133 @@ export function IdentityNode({
               Found {summary.found} | Blocked {summary.blocked} | Checked{' '}
               {summary.total} sites
               {formattedDuration ? ` | ${formattedDuration}` : ''}
+            </div>
+
+            {/* Deterministic Cross-Site Identity Correlation Block */}
+            <div
+              data-testid={`identity-correlation-block-${id}`}
+              className="space-y-2 rounded-md border border-gray-800 bg-gray-950 p-2.5 text-[11px]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-medium uppercase tracking-wide text-gray-300">
+                    Correlation
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums text-gray-500">
+                    score {correlation.linkageScore}
+                  </span>
+                </div>
+                <span
+                  data-testid={`identity-linkage-badge-${id}`}
+                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide ${linkageBadgeClass(
+                    correlation.linkageLabel,
+                  )}`}
+                >
+                  {correlation.linkageLabel}
+                </span>
+              </div>
+
+              {/* Cluster Distribution (Small flat gray bars + counts) */}
+              {clusterEntries.length > 0 && (
+                <div
+                  data-testid={`identity-clusters-${id}`}
+                  className="space-y-1 border-t border-gray-800/80 pt-1.5"
+                >
+                  {clusterEntries.map(([category, count]) => {
+                    const widthPct = Math.max(
+                      6,
+                      Math.round((count / maxClusterCount) * 100),
+                    );
+                    return (
+                      <div
+                        key={category}
+                        className="flex items-center gap-2 text-[10px]"
+                      >
+                        <span className="w-20 shrink-0 truncate capitalize text-gray-400">
+                          {category}
+                        </span>
+                        <div className="h-1.5 flex-1 overflow-hidden rounded-xs bg-gray-900">
+                          <div
+                            className="h-full bg-gray-500"
+                            style={{ width: `${widthPct}%` }}
+                          />
+                        </div>
+                        <span className="w-6 shrink-0 text-right font-mono tabular-nums text-gray-300">
+                          {count}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Avatar Groups Count + Expandable Site List */}
+              <div className="border-t border-gray-800/80 pt-1.5">
+                {correlation.avatarGroups.length > 0 ? (
+                  <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => setAvatarGroupsExpanded((prev) => !prev)}
+                      aria-expanded={avatarGroupsExpanded}
+                      data-testid={`identity-avatar-groups-toggle-${id}`}
+                      className="nodrag flex w-full items-center justify-between text-left text-[10px] text-gray-300 transition-colors hover:text-gray-100"
+                    >
+                      <span className="flex items-center gap-1">
+                        {avatarGroupsExpanded ? (
+                          <ChevronDown className="h-3 w-3 shrink-0 text-gray-400" />
+                        ) : (
+                          <ChevronRight className="h-3 w-3 shrink-0 text-gray-400" />
+                        )}
+                        <span>
+                          Avatar matches: {correlation.avatarGroups.length}{' '}
+                          {correlation.avatarGroups.length === 1
+                            ? 'group'
+                            : 'groups'}
+                        </span>
+                      </span>
+                      <span className="font-mono text-[10px] text-gray-500">
+                        2× linkage
+                      </span>
+                    </button>
+
+                    {avatarGroupsExpanded && (
+                      <ul
+                        data-testid={`identity-avatar-groups-list-${id}`}
+                        className="space-y-1 pl-4 text-[10px] text-gray-400"
+                      >
+                        {correlation.avatarGroups.map((group, idx) => (
+                          <li
+                            key={`${group.hash}-${idx}`}
+                            className="rounded border border-gray-800/80 bg-gray-900/60 px-2 py-1"
+                          >
+                            <span className="font-mono text-gray-500">
+                              #{group.hash.slice(0, 12)}
+                            </span>
+                            <span className="text-gray-300">
+                              {' '}
+                              — {group.sites.join(', ')}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ) : (
+                  <div className="text-[10px] text-gray-500">
+                    Avatar matches: 0 groups
+                  </div>
+                )}
+              </div>
+
+              {/* Extractable Metadata Coverage */}
+              <p
+                data-testid={`identity-metadata-coverage-${id}`}
+                className="border-t border-gray-800/80 pt-1.5 text-[10px] text-gray-400"
+              >
+                {correlation.extractedProfileCount ?? 0} of{' '}
+                {groupedResults.found.length} found sites have extractable
+                profile metadata.
+              </p>
             </div>
 
             {/* 1. FOUND Group (Green indicator) */}

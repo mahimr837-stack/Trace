@@ -5236,6 +5236,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         lastCheckedQuery: sanitized.normalized,
         summary: scanResponse.summary,
         durationMs: scanResponse.durationMs ?? null,
+        correlation: scanResponse.correlation ?? null,
+        avatarFetchFailures: scanResponse.avatarFetchFailures ?? [],
         results: scanResponse.results,
         aiAnalysis: null,
         aiModelUsed: null,

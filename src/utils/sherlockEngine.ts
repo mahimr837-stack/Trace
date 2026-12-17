@@ -2,12 +2,23 @@ import { createHash } from 'node:crypto';
 import rawSherlockData from './sherlockData.json';
 import {
   sanitizeIdentityQuery,
+  type IdentityAvatarFetchFailure,
   type IdentityQueryType,
   type IdentityScanResponse,
   type IdentityScanSummary,
   type IdentitySearchResultItem,
   type SherlockResultStatus,
 } from './identitySearch';
+import {
+  extractProfilesForFoundSites,
+  FACEBOOK_EXTERNAL_HIT_UA,
+  type ExtractedSiteProfile,
+} from './sherlockExtractors';
+import { hashAvatarsForProfiles } from './avatarHash';
+import {
+  computeIdentityCorrelation,
+  type IdentityCorrelationResult,
+} from './identityCorrelation';
 import type { IntelConfidence, IntelMetadata } from '../types/osint';
 
 export interface SherlockSiteConfig {
@@ -38,6 +49,7 @@ export interface CheckSiteOptions {
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  userAgent?: string;
 }
 
 export interface RunSherlockScanOptions {
@@ -58,6 +70,24 @@ const SHERLOCK_BROWSER_HEADERS: Record<string, string> = {
 };
 
 export const SHERLOCK_SOURCE_LABEL = 'Sherlock (400+ sites)';
+
+export const BLOCKED_RETRY_HOSTNAMES = [
+  'facebook.com',
+  'instagram.com',
+  'reddit.com',
+  'threads.net',
+] as const;
+
+export function isBlockedRetryEligibleUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return BLOCKED_RETRY_HOSTNAMES.some(
+      (domain) => host === domain || host.endsWith(`.${domain}`),
+    );
+  } catch {
+    return false;
+  }
+}
 
 function extractBundledSherlockSites(
   raw: unknown,
@@ -243,6 +273,7 @@ export async function checkUsernameOnSite(
     const headers: Record<string, string> = {
       ...SHERLOCK_BROWSER_HEADERS,
       ...(siteConfig.headers ?? {}),
+      ...(options.userAgent ? { 'User-Agent': options.userAgent } : {}),
     };
 
     let bodyPayload: string | undefined;
@@ -567,6 +598,77 @@ export async function runSherlockScan(
   try {
     const workerCount = Math.min(concurrency, Math.max(1, tasks.length));
     await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+    // STEP 4: Blocked retry pass — retry ONLY facebook.com, instagram.com,
+    // reddit.com, and threads.net once with facebookexternalhit/1.1 UA.
+    const retryIndices: number[] = [];
+    for (let i = 0; i < collected.length; i += 1) {
+      const item = collected[i];
+      if (
+        item &&
+        item.status === 'BLOCKED' &&
+        !overallController.signal.aborted &&
+        isBlockedRetryEligibleUrl(item.url)
+      ) {
+        retryIndices.push(i);
+      }
+    }
+
+    if (retryIndices.length > 0 && !overallController.signal.aborted) {
+      let nextRetryPtr = 0;
+      const retryWorker = async (): Promise<void> => {
+        while (true) {
+          const ptr = nextRetryPtr++;
+          if (ptr >= retryIndices.length) break;
+          if (overallController.signal.aborted) break;
+
+          const idx = retryIndices[ptr];
+          const task = tasks[idx];
+          // If urlProbe pointed to a third-party proxy (e.g. imginn.com for Instagram),
+          // probe the canonical domain directly with facebookexternalhit/1.1.
+          const probeSameEligibleDomain = task.config.urlProbe
+            ? isBlockedRetryEligibleUrl(
+                substituteUsernameInTemplate(
+                  task.config.urlProbe,
+                  task.lookupHandle,
+                ),
+              )
+            : true;
+          const retryConfig: SherlockSiteConfig = probeSameEligibleDomain
+            ? task.config
+            : { ...task.config, urlProbe: undefined };
+
+          const retryCheck = await checkUsernameOnSite(
+            task.lookupHandle,
+            task.siteName,
+            retryConfig,
+            {
+              timeoutMs: perSiteTimeoutMs,
+              fetchImpl,
+              signal: overallController.signal,
+              userAgent: FACEBOOK_EXTERNAL_HIT_UA,
+            },
+          );
+
+          if (retryCheck.status === 'FOUND') {
+            collected[idx] = {
+              ...collected[idx],
+              status: 'FOUND',
+              confidence: confidenceForStatus('FOUND'),
+              ...(retryCheck.httpStatus !== undefined
+                ? { httpStatus: retryCheck.httpStatus }
+                : {}),
+              reason: 'blocked_retry_found',
+            };
+          }
+        }
+      };
+
+      const retryWorkerCount = Math.min(concurrency, retryIndices.length);
+      await Promise.all(
+        Array.from({ length: retryWorkerCount }, () => retryWorker()),
+      );
+    }
   } finally {
     clearTimeout(overallTimer);
   }
@@ -608,5 +710,52 @@ export async function runSherlockScan(
     durationMs,
     metadata,
     results: collected,
+  };
+}
+
+export async function runIdentityCorrelationPipeline(params: {
+  rawQuery: string;
+  queryType: IdentityQueryType;
+  results: readonly IdentitySearchResultItem[];
+  timeoutMs?: number;
+  concurrency?: number;
+  fetchImpl?: typeof fetch;
+}): Promise<{
+  correlation: IdentityCorrelationResult;
+  profiles: ExtractedSiteProfile[];
+  avatarFetchFailures: IdentityAvatarFetchFailure[];
+}> {
+  const sanitized = sanitizeIdentityQuery(params.rawQuery, params.queryType);
+  const username = sanitized.derivedHandle;
+  const email = params.queryType === 'email' ? sanitized.normalized : undefined;
+
+  const profiles = await extractProfilesForFoundSites(params.results, {
+    username,
+    email,
+    queryType: params.queryType,
+    timeoutMs: params.timeoutMs ?? 5_000,
+    concurrency: params.concurrency ?? 10,
+    fetchImpl: params.fetchImpl,
+  });
+
+  const { avatarGroups, avatarFetchFailures } = await hashAvatarsForProfiles(
+    profiles,
+    {
+      timeoutMs: params.timeoutMs ?? 5_000,
+      concurrency: params.concurrency ?? 10,
+      fetchImpl: params.fetchImpl,
+    },
+  );
+
+  const correlation = computeIdentityCorrelation({
+    results: params.results,
+    avatarGroups,
+    extractedProfileCount: profiles.length,
+  });
+
+  return {
+    correlation,
+    profiles,
+    avatarFetchFailures,
   };
 }
