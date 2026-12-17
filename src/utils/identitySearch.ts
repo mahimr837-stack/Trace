@@ -1,104 +1,98 @@
+import type { IntelConfidence, IntelMetadata } from '../types/osint';
+
 export type IdentityQueryType = 'username' | 'email';
 
+export type SherlockResultStatus =
+  | 'FOUND'
+  | 'BLOCKED'
+  | 'UNKNOWN'
+  | 'NOT_FOUND';
+
 export interface IdentitySearchResultItem {
+  site: string;
+  /** Kept alongside `site` for backward compatibility with saved canvas projects & dossiers. */
   platform: string;
   url: string;
-  status: 'found' | 'not_found';
+  status: SherlockResultStatus | 'found' | 'not_found';
+  confidence?: IntelConfidence;
+  httpStatus?: number;
+  reason?: string;
 }
 
-export interface IdentityPlatformSpec {
-  platform: string;
-  buildUrl: (handle: string) => string;
-  method?: 'HEAD' | 'GET';
-  notFoundMarkers?: readonly string[];
-  verifyBody?: (bodyLower: string, handleLower: string) => boolean;
+export interface IdentityScanSummary {
+  found: number;
+  blocked: number;
+  notFound: number;
+  unknown: number;
+  total: number;
 }
 
-export const IDENTITY_PLATFORMS: readonly IdentityPlatformSpec[] = [
-  {
-    platform: 'GitHub',
-    buildUrl: (u) => `https://github.com/${encodeURIComponent(u)}`,
-    method: 'HEAD',
-  },
-  {
-    platform: 'Reddit',
-    buildUrl: (u) => `https://www.reddit.com/user/${encodeURIComponent(u)}`,
-    method: 'GET',
-    notFoundMarkers: [
-      'sorry, nobody on reddit goes by that name',
-      'this account has been suspended',
-      'page not found',
-    ],
-    verifyBody: (bodyLower, handleLower) =>
-      bodyLower.includes(`(u/${handleLower}) - reddit`) ||
-      bodyLower.includes(`"subreddit":{"display_name":"u_${handleLower}"`),
-  },
-  {
-    platform: 'Twitter/X',
-    buildUrl: (u) => `https://x.com/${encodeURIComponent(u)}`,
-    method: 'GET',
-    notFoundMarkers: [
-      "this account doesn't exist",
-      'this account doesn’t exist',
-      'account suspended',
-      'page doesn’t exist',
-      "page doesn't exist",
-    ],
-    verifyBody: (bodyLower, handleLower) =>
-      bodyLower.includes(`@${handleLower}`) &&
-      !bodyLower.includes('javascript is not available'),
-  },
-  {
-    platform: 'Instagram',
-    buildUrl: (u) => `https://www.instagram.com/${encodeURIComponent(u)}/`,
-    method: 'GET',
-    notFoundMarkers: [
-      "sorry, this page isn't available",
-      'the link you followed may be broken',
-      'page not found',
-    ],
-    verifyBody: (bodyLower, handleLower) =>
-      bodyLower.includes(`(@${handleLower})`) ||
-      bodyLower.includes(`"username":"${handleLower}"`),
-  },
-  {
-    platform: 'Steam',
-    buildUrl: (u) => `https://steamcommunity.com/id/${encodeURIComponent(u)}`,
-    method: 'GET',
-    notFoundMarkers: [
-      'the specified profile could not be found',
-      'steam community :: error',
-    ],
-  },
-  {
-    platform: 'Pinterest',
-    buildUrl: (u) => `https://www.pinterest.com/${encodeURIComponent(u)}/`,
-    method: 'GET',
-    notFoundMarkers: [
-      'user not found',
-      "sorry, we couldn't find that page",
-      'page not found',
-    ],
-  },
-  {
-    platform: 'Medium',
-    buildUrl: (u) => `https://medium.com/@${encodeURIComponent(u)}`,
-    method: 'GET',
-    notFoundMarkers: [
-      'page not found',
-      '404',
-      'out of nothing, something',
-    ],
-  },
-] as const;
+export interface IdentityScanResponse {
+  query: string;
+  summary: IdentityScanSummary;
+  durationMs?: number;
+  metadata?: IntelMetadata;
+  results: IdentitySearchResultItem[];
+}
 
 const SAFE_USERNAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+export function normalizeIdentityStatus(
+  status: IdentitySearchResultItem['status'] | string | undefined,
+): SherlockResultStatus {
+  const upper = String(status ?? '').toUpperCase();
+  if (upper === 'FOUND') return 'FOUND';
+  if (upper === 'BLOCKED') return 'BLOCKED';
+  if (upper === 'NOT_FOUND') return 'NOT_FOUND';
+  return 'UNKNOWN';
+}
+
+export function isIdentityResultFound(item: IdentitySearchResultItem): boolean {
+  return normalizeIdentityStatus(item.status) === 'FOUND';
+}
+
+export function isIdentityResultBlocked(
+  item: IdentitySearchResultItem,
+): boolean {
+  return normalizeIdentityStatus(item.status) === 'BLOCKED';
+}
+
+export function getIdentityResultSiteName(
+  item: IdentitySearchResultItem,
+): string {
+  return item.site || item.platform || 'Unknown Site';
+}
+
+export function computeIdentityScanSummary(
+  results: readonly IdentitySearchResultItem[],
+): IdentityScanSummary {
+  const summary: IdentityScanSummary = {
+    found: 0,
+    blocked: 0,
+    notFound: 0,
+    unknown: 0,
+    total: results.length,
+  };
+  for (const item of results) {
+    const norm = normalizeIdentityStatus(item.status);
+    if (norm === 'FOUND') summary.found += 1;
+    else if (norm === 'BLOCKED') summary.blocked += 1;
+    else if (norm === 'NOT_FOUND') summary.notFound += 1;
+    else summary.unknown += 1;
+  }
+  return summary;
+}
+
 export function sanitizeIdentityQuery(
   rawQuery: string,
   type: IdentityQueryType,
-): { valid: boolean; normalized: string; derivedHandle: string; error?: string } {
+): {
+  valid: boolean;
+  normalized: string;
+  derivedHandle: string;
+  error?: string;
+} {
   const trimmed = rawQuery.trim();
   if (!trimmed) {
     return {
@@ -157,164 +151,103 @@ export async function buildGravatarProfileUrl(email: string): Promise<string> {
   return `https://gravatar.com/${hash}`;
 }
 
-const IDENTITY_REQUEST_HEADERS = {
-  'User-Agent':
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-  'Accept-Language': 'en-US,en;q=0.9',
-};
-
-async function checkPlatformSpec(params: {
-  spec: IdentityPlatformSpec;
-  handle: string;
-  timeoutMs: number;
-  fetchImpl: typeof fetch;
-}): Promise<IdentitySearchResultItem> {
-  const { spec, handle, timeoutMs, fetchImpl } = params;
-  const url = spec.buildUrl(handle);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const method = spec.method ?? 'GET';
-    const res = await fetchImpl(url, {
-      method,
-      headers: IDENTITY_REQUEST_HEADERS,
-      redirect: 'manual',
-      signal: controller.signal,
-    });
-
-    if (res.status === 200) {
-      if (method === 'HEAD') {
-        return { platform: spec.platform, url, status: 'found' };
-      }
-
-      const bodyLower = (await res.text().catch(() => '')).toLowerCase();
-      if (
-        spec.notFoundMarkers?.some((marker) => bodyLower.includes(marker))
-      ) {
-        return { platform: spec.platform, url, status: 'not_found' };
-      }
-      if (spec.verifyBody && !spec.verifyBody(bodyLower, handle.toLowerCase())) {
-        return { platform: spec.platform, url, status: 'not_found' };
-      }
-      return { platform: spec.platform, url, status: 'found' };
-    }
-
-    return { platform: spec.platform, url, status: 'not_found' };
-  } catch {
-    return { platform: spec.platform, url, status: 'not_found' };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /**
- * Checks a username or email across curated OSINT platforms in parallel using
- * `Promise.allSettled` and a strict per-request timeout (default 5s).
- */
-export async function enumerateIdentity(params: {
-  query: string;
-  type: IdentityQueryType;
-  timeoutMs?: number;
-  fetchImpl?: typeof fetch;
-  platforms?: readonly IdentityPlatformSpec[];
-}): Promise<IdentitySearchResultItem[]> {
-  const {
-    query,
-    type,
-    timeoutMs = 5_000,
-    fetchImpl = fetch,
-    platforms = IDENTITY_PLATFORMS,
-  } = params;
-
-  const sanitized = sanitizeIdentityQuery(query, type);
-  if (!sanitized.valid) {
-    throw new Error(sanitized.error || 'Invalid identity query.');
-  }
-
-  const tasks: Array<Promise<IdentitySearchResultItem>> = [];
-
-  if (type === 'email') {
-    const gravatarUrl = await buildGravatarProfileUrl(sanitized.normalized);
-    tasks.push(
-      checkPlatformSpec({
-        spec: {
-          platform: 'Gravatar',
-          buildUrl: () => gravatarUrl,
-          method: 'HEAD',
-        },
-        handle: sanitized.normalized,
-        timeoutMs,
-        fetchImpl,
-      }),
-    );
-  }
-
-  if (sanitized.derivedHandle) {
-    for (const spec of platforms) {
-      tasks.push(
-        checkPlatformSpec({
-          spec,
-          handle: sanitized.derivedHandle,
-          timeoutMs,
-          fetchImpl,
-        }),
-      );
-    }
-  }
-
-  const settled = await Promise.allSettled(tasks);
-  return settled
-    .filter(
-      (
-        entry,
-      ): entry is PromiseFulfilledResult<IdentitySearchResultItem> =>
-        entry.status === 'fulfilled',
-    )
-    .map((entry) => entry.value);
-}
-
-/**
- * Builds the LLM footprint synthesis prompt from discovered platform hits.
+ * Builds the LLM footprint synthesis prompt using ONLY FOUND and BLOCKED results
+ * (excluding NOT_FOUND and UNKNOWN to save tokens and highlight WAF-inconclusive sites).
  */
 export function buildIdentityFootprintPrompt(params: {
   query: string;
   type: IdentityQueryType;
   results: IdentitySearchResultItem[];
 }): string {
-  const foundHits = params.results.filter((r) => r.status === 'found');
+  const foundHits = params.results.filter(isIdentityResultFound);
+  const blockedHits = params.results.filter(isIdentityResultBlocked);
+
   const lines: string[] = [
-    "Based on the platforms where this username/email is registered, what can we infer about the target's persona, interests, profession, or likely geographic region? Note any patterns in the platforms they chose to use.",
+    "Based on the platforms where this username/email was discovered, what can we infer about the target's persona, interests, profession, or likely geographic region? Note any patterns in the platforms they chose to use.",
     '',
     `Target (${params.type}): ${params.query}`,
+    `Total Sites Checked: ${params.results.length}`,
     '',
-    `Confirmed Registrations (${foundHits.length} of ${params.results.length} checked):`,
+    `Found Registrations (${foundHits.length} matched — note that a username match is not standalone identity confirmation):`,
   ];
 
-  for (const hit of foundHits) {
-    lines.push(`- ${hit.platform}: ${hit.url}`);
+  if (foundHits.length === 0) {
+    lines.push('- (none)');
+  } else {
+    for (const hit of foundHits) {
+      lines.push(`- ${getIdentityResultSiteName(hit)}: ${hit.url}`);
+    }
+  }
+
+  if (blockedHits.length > 0) {
+    lines.push(
+      '',
+      `Blocked / Inconclusive Sites (${blockedHits.length} returned HTTP 403/429 or WAF/CAPTCHA — unverified, do NOT treat as confirmed or negative, but note any high-value platforms worth manual verification):`,
+    );
+    for (const hit of blockedHits) {
+      lines.push(`- ${getIdentityResultSiteName(hit)}: ${hit.url}`);
+    }
   }
 
   lines.push(
     '',
-    'Keep the assessment concise, structured, and strictly grounded in the discovered platform footprint without overstating certainty.',
+    'Keep the assessment concise, structured, and strictly grounded in the FOUND registrations (while briefly noting any relevant BLOCKED platforms that warrant manual verification) without overstating certainty.',
   );
 
   return lines.join('\n');
 }
 
+function normalizeRawResultItem(raw: unknown): IdentitySearchResultItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const siteName =
+    typeof record.site === 'string' && record.site.trim()
+      ? record.site.trim()
+      : typeof record.platform === 'string' && record.platform.trim()
+        ? record.platform.trim()
+        : '';
+  const url = typeof record.url === 'string' ? record.url : '';
+  if (!siteName || !url) return null;
+
+  const status = normalizeIdentityStatus(
+    typeof record.status === 'string' ? record.status : undefined,
+  );
+  const confidence: IntelConfidence =
+    record.confidence === 'HIGH' ||
+    record.confidence === 'MEDIUM' ||
+    record.confidence === 'LOW'
+      ? record.confidence
+      : 'LOW';
+
+  return {
+    site: siteName,
+    platform: siteName,
+    url,
+    status,
+    confidence,
+    ...(typeof record.httpStatus === 'number'
+      ? { httpStatus: record.httpStatus }
+      : {}),
+    ...(typeof record.reason === 'string' ? { reason: record.reason } : {}),
+  };
+}
+
 /**
  * Frontend client helper calling `POST /api/osint/identity-search`.
+ * Allows up to 105s to accommodate the 90s server-side Sherlock scan budget.
  */
 export async function runBackendIdentitySearch(params: {
   query: string;
   type: IdentityQueryType;
   fetchImpl?: typeof fetch;
-}): Promise<IdentitySearchResultItem[]> {
+  timeoutMs?: number;
+}): Promise<IdentityScanResponse> {
   const fetchFn = params.fetchImpl ?? fetch;
+  const timeoutMs = params.timeoutMs ?? 105_000;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const startedAt = Date.now();
 
   let res: Response;
   try {
@@ -332,7 +265,9 @@ export async function runBackendIdentitySearch(params: {
   } catch (error) {
     const isAbort = error instanceof Error && error.name === 'AbortError';
     if (isAbort) {
-      throw new Error('Identity enumeration timed out after 25s.');
+      throw new Error(
+        `Identity enumeration timed out after ${Math.round(timeoutMs / 1000)}s.`,
+      );
     }
     throw new Error(
       error instanceof Error
@@ -343,6 +278,7 @@ export async function runBackendIdentitySearch(params: {
     clearTimeout(timer);
   }
 
+  const elapsedMs = Math.max(0, Date.now() - startedAt);
   const rawText = await res.text().catch(() => '');
   let json: unknown = null;
   if (rawText) {
@@ -365,14 +301,77 @@ export async function runBackendIdentitySearch(params: {
   }
 
   if (Array.isArray(json)) {
-    return json as IdentitySearchResultItem[];
+    const results = json
+      .map(normalizeRawResultItem)
+      .filter((item): item is IdentitySearchResultItem => item !== null);
+    return {
+      query: params.query.trim(),
+      summary: computeIdentityScanSummary(results),
+      durationMs: elapsedMs,
+      results,
+    };
   }
-  if (
-    json &&
-    typeof json === 'object' &&
-    Array.isArray((json as { results?: unknown }).results)
-  ) {
-    return (json as { results: IdentitySearchResultItem[] }).results;
+
+  if (json && typeof json === 'object') {
+    const payload = json as Record<string, unknown>;
+    const rawResults = Array.isArray(payload.results) ? payload.results : [];
+    const results = rawResults
+      .map(normalizeRawResultItem)
+      .filter((item): item is IdentitySearchResultItem => item !== null);
+    const computedSummary = computeIdentityScanSummary(results);
+    const rawSummary =
+      payload.summary && typeof payload.summary === 'object'
+        ? (payload.summary as Record<string, unknown>)
+        : null;
+    const summary: IdentityScanSummary = rawSummary
+      ? {
+          found:
+            typeof rawSummary.found === 'number'
+              ? rawSummary.found
+              : computedSummary.found,
+          blocked:
+            typeof rawSummary.blocked === 'number'
+              ? rawSummary.blocked
+              : computedSummary.blocked,
+          notFound:
+            typeof rawSummary.notFound === 'number'
+              ? rawSummary.notFound
+              : computedSummary.notFound,
+          unknown:
+            typeof rawSummary.unknown === 'number'
+              ? rawSummary.unknown
+              : computedSummary.unknown,
+          total:
+            typeof rawSummary.total === 'number'
+              ? rawSummary.total
+              : computedSummary.total,
+        }
+      : computedSummary;
+
+    const durationMs =
+      typeof payload.durationMs === 'number' ? payload.durationMs : elapsedMs;
+
+    const metadata =
+      payload.metadata && typeof payload.metadata === 'object'
+        ? (payload.metadata as IntelMetadata)
+        : undefined;
+
+    return {
+      query:
+        typeof payload.query === 'string'
+          ? payload.query
+          : params.query.trim(),
+      summary,
+      durationMs,
+      metadata,
+      results,
+    };
   }
-  return [];
+
+  return {
+    query: params.query.trim(),
+    summary: { found: 0, blocked: 0, notFound: 0, unknown: 0, total: 0 },
+    durationMs: elapsedMs,
+    results: [],
+  };
 }

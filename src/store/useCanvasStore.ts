@@ -153,6 +153,8 @@ import { buildImageOsintAnalysisPrompt } from '../utils/imageMeta';
 import { buildReverseSearchSynthesisPrompt } from '../utils/reverseSearch';
 import {
   buildIdentityFootprintPrompt,
+  isIdentityResultBlocked,
+  isIdentityResultFound,
   runBackendIdentitySearch,
   sanitizeIdentityQuery,
 } from '../utils/identitySearch';
@@ -5222,7 +5224,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     }));
 
     try {
-      const results = await runBackendIdentitySearch({
+      const scanResponse = await runBackendIdentitySearch({
         query: sanitized.normalized,
         type: identityNode.data.queryType,
       });
@@ -5230,14 +5232,16 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       get().updateIdentityNodeData(identityNodeId, {
         query: sanitized.normalized,
         lastCheckedQuery: sanitized.normalized,
-        results,
+        summary: scanResponse.summary,
+        durationMs: scanResponse.durationMs ?? null,
+        results: scanResponse.results,
         aiAnalysis: null,
         aiModelUsed: null,
-        metadata: {
+        metadata: scanResponse.metadata ?? {
           collectionTime: new Date().toISOString(),
           observation: 'RETRIEVED',
           confidence: 'LOW',
-          source: 'Cross-Platform Username Enumeration',
+          source: 'Sherlock (400+ sites)',
         },
       });
 
@@ -5265,12 +5269,12 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       return { ok: false, error: 'IdentityNode not found.' };
     }
 
-    const foundHits = identityNode.data.results.filter(
-      (item) => item.status === 'found',
+    const actionableHits = identityNode.data.results.filter(
+      (item) => isIdentityResultFound(item) || isIdentityResultBlocked(item),
     );
-    if (foundHits.length === 0) {
+    if (actionableHits.length === 0) {
       const msg =
-        'No confirmed platform registrations to analyze. Run enumeration first.';
+        'No found or blocked platform hits to analyze. Run enumeration first.';
       return { ok: false, error: msg };
     }
 
@@ -5305,7 +5309,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
           ? globalSettings.providerType
           : undefined,
         systemPrompt:
-          'You are an OSINT identity resolution and digital footprint analyst. Infer persona traits, interests, profession, and regional indicators objectively based strictly on confirmed platform registrations.',
+          'You are an OSINT identity resolution and digital footprint analyst. Infer persona traits, interests, profession, and regional indicators objectively based strictly on FOUND platform registrations (remembering username matches are low-confidence attribution) and note any high-value BLOCKED (WAF/rate-limited) sites that merit manual verification without treating them as confirmed or negative.',
         promptText,
         images: [],
       });

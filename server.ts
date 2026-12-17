@@ -64,10 +64,13 @@ import {
   type ReverseImageSearchResult,
 } from './src/utils/reverseSearch';
 import {
-  enumerateIdentity,
   sanitizeIdentityQuery,
   type IdentityQueryType,
 } from './src/utils/identitySearch';
+import {
+  runSherlockScan,
+  SHERLOCK_SOURCE_LABEL,
+} from './src/utils/sherlockEngine';
 import {
   runDomainRecon,
   sanitizeDomainInput,
@@ -2406,16 +2409,24 @@ export async function startServer() {
     );
 
     try {
-      const results = await enumerateIdentity({
-        query: sanitized.normalized,
+      const scan = await runSherlockScan(sanitized.normalized, {
         type: queryType,
-        timeoutMs: 5_000,
       });
-      const foundCount = results.filter((r) => r.status === 'found').length;
       console.log(
-        `[api] POST /api/osint/identity-search succeeded (type=${queryType}, checked=${results.length}, found=${foundCount})`,
+        `[api] POST /api/osint/identity-search succeeded (type=${queryType}, checked=${scan.summary.total}, found=${scan.summary.found}, blocked=${scan.summary.blocked}, durationMs=${scan.durationMs})`,
       );
-      res.json(results);
+      res.json({
+        query: scan.query,
+        summary: scan.summary,
+        durationMs: scan.durationMs,
+        metadata: scan.metadata ?? {
+          collectionTime: new Date().toISOString(),
+          observation: 'RETRIEVED',
+          confidence: 'LOW',
+          source: SHERLOCK_SOURCE_LABEL,
+        },
+        results: scan.results,
+      });
     } catch (error) {
       const message =
         error instanceof Error

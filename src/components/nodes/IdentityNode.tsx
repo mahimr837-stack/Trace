@@ -1,6 +1,8 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
 import {
+  ChevronDown,
+  ChevronRight,
   ExternalLink,
   Fingerprint,
   Loader2,
@@ -8,12 +10,24 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { IdentityNodeData } from '../../types/osint';
-import type { IdentityQueryType } from '../../utils/identitySearch';
+import {
+  computeIdentityScanSummary,
+  getIdentityResultSiteName,
+  normalizeIdentityStatus,
+  type IdentityQueryType,
+  type IdentitySearchResultItem,
+} from '../../utils/identitySearch';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import { useCanvasStore } from '../../store/useCanvasStore';
 import { IntelProvenanceBadge } from './IntelProvenanceBadge';
 
-export function IdentityNode({ id, data, selected }: NodeProps<IdentityNodeData>) {
+type ResultGroupKey = 'found' | 'blocked' | 'notFound' | 'unknown';
+
+export function IdentityNode({
+  id,
+  data,
+  selected,
+}: NodeProps<IdentityNodeData>) {
   const updateIdentityNodeData = useCanvasStore(
     (state) => state.updateIdentityNodeData,
   );
@@ -32,11 +46,52 @@ export function IdentityNode({ id, data, selected }: NodeProps<IdentityNodeData>
 
   const [enumError, setEnumError] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [expandedGroups, setExpandedGroups] = useState<
+    Record<ResultGroupKey, boolean>
+  >({
+    found: true,
+    blocked: true,
+    notFound: false,
+    unknown: false,
+  });
 
-  const foundCount = useMemo(
-    () => data.results.filter((item) => item.status === 'found').length,
-    [data.results],
+  const groupedResults = useMemo(() => {
+    const groups: Record<ResultGroupKey, IdentitySearchResultItem[]> = {
+      found: [],
+      blocked: [],
+      notFound: [],
+      unknown: [],
+    };
+    for (const item of data.results) {
+      const normalized = normalizeIdentityStatus(item.status);
+      if (normalized === 'FOUND') groups.found.push(item);
+      else if (normalized === 'BLOCKED') groups.blocked.push(item);
+      else if (normalized === 'NOT_FOUND') groups.notFound.push(item);
+      else groups.unknown.push(item);
+    }
+    return groups;
+  }, [data.results]);
+
+  const summary = useMemo(
+    () => data.summary ?? computeIdentityScanSummary(data.results),
+    [data.results, data.summary],
   );
+
+  const actionableCount = groupedResults.found.length + groupedResults.blocked.length;
+
+  const formattedDuration = useMemo(() => {
+    if (typeof data.durationMs !== 'number' || Number.isNaN(data.durationMs)) {
+      return null;
+    }
+    return `${(data.durationMs / 1000).toFixed(1)}s`;
+  }, [data.durationMs]);
+
+  const toggleGroup = (groupKey: ResultGroupKey) => {
+    setExpandedGroups((prev) => ({
+      ...prev,
+      [groupKey]: !prev[groupKey],
+    }));
+  };
 
   const handleTypeChange = (nextType: IdentityQueryType) => {
     setEnumError(null);
@@ -55,7 +110,7 @@ export function IdentityNode({ id, data, selected }: NodeProps<IdentityNodeData>
   };
 
   const handleAnalyzeFootprint = async () => {
-    if (isAnalyzing || foundCount === 0) return;
+    if (isAnalyzing || actionableCount === 0) return;
     setAiError(null);
     const res = await analyzeIdentityFootprintForNode(id);
     if (!res.ok && res.error) {
@@ -66,7 +121,7 @@ export function IdentityNode({ id, data, selected }: NodeProps<IdentityNodeData>
   return (
     <div
       data-testid={`identity-node-${id}`}
-      className={`w-80 rounded-xl border bg-gray-900 text-gray-100 transition-colors ${
+      className={`w-88 rounded-xl border bg-gray-900 text-gray-100 transition-colors ${
         selected ? 'border-gray-500' : 'border-gray-700'
       }`}
     >
@@ -95,13 +150,15 @@ export function IdentityNode({ id, data, selected }: NodeProps<IdentityNodeData>
         <input
           type="text"
           value={data.title}
-          onChange={(e) => updateIdentityNodeData(id, { title: e.target.value })}
+          onChange={(e) =>
+            updateIdentityNodeData(id, { title: e.target.value })
+          }
           aria-label="Identity node title"
           className="nodrag min-w-0 flex-1 bg-transparent text-xs font-medium text-gray-100 placeholder-gray-500 focus:outline-none"
           placeholder="Identity Resolution"
         />
         <span className="shrink-0 rounded border border-gray-800 bg-gray-950 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-gray-400">
-          OSINT
+          SHERLOCK
         </span>
       </div>
 
@@ -150,7 +207,7 @@ export function IdentityNode({ id, data, selected }: NodeProps<IdentityNodeData>
             {isEnumerating ? (
               <>
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-300" />
-                <span>Enumerating platforms...</span>
+                <span>Scanning 400+ sites (Sherlock)...</span>
               </>
             ) : (
               <>
@@ -172,64 +229,277 @@ export function IdentityNode({ id, data, selected }: NodeProps<IdentityNodeData>
           </div>
         )}
 
-        {/* Enumeration Results List */}
+        {/* Sherlock Scan Summary & 4 Collapsible Result Groups */}
         {data.results.length > 0 && (
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] text-gray-400">
-              <span className="truncate font-medium text-gray-300">
-                Results{data.lastCheckedQuery ? ` · ${data.lastCheckedQuery}` : ''}
-              </span>
-              <span className="shrink-0 tabular-nums text-gray-400">
-                {foundCount} / {data.results.length} found
-              </span>
+          <div className="space-y-2" data-testid={`identity-results-list-${id}`}>
+            {/* Top Summary Bar */}
+            <div
+              data-testid={`identity-summary-bar-${id}`}
+              className="rounded-md border border-gray-800 bg-gray-950 px-2.5 py-1.5 text-[11px] font-medium tabular-nums text-gray-300"
+            >
+              Found {summary.found} | Blocked {summary.blocked} | Checked{' '}
+              {summary.total} sites
+              {formattedDuration ? ` | ${formattedDuration}` : ''}
             </div>
 
-            <ul
-              data-testid={`identity-results-list-${id}`}
-              className="nodrag nowheel max-h-52 divide-y divide-gray-800 overflow-y-auto rounded-md border border-gray-800 bg-gray-950"
-            >
-              {data.results.map((item) => {
-                const isFound = item.status === 'found';
-                return (
-                  <li
-                    key={`${item.platform}-${item.url}`}
-                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span
-                        className={`h-2 w-2 shrink-0 rounded-full ${
-                          isFound ? 'bg-emerald-600' : 'bg-gray-600'
-                        }`}
-                        aria-label={isFound ? 'Found' : 'Not found'}
-                      />
-                      <span
-                        className={`truncate ${
-                          isFound ? 'font-medium text-gray-100' : 'text-gray-500'
-                        }`}
-                      >
-                        {item.platform}
-                      </span>
-                    </div>
+            {/* 1. FOUND Group (Green indicator) */}
+            <div className="overflow-hidden rounded-md border border-gray-800 bg-gray-950">
+              <button
+                type="button"
+                onClick={() => toggleGroup('found')}
+                aria-expanded={expandedGroups.found}
+                data-testid={`identity-group-found-${id}`}
+                className="nodrag flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-gray-900"
+              >
+                <span className="flex items-center gap-2 font-medium text-emerald-400">
+                  {expandedGroups.found ? (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                  <span>Found</span>
+                </span>
+                <span className="rounded bg-emerald-950/60 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-emerald-300">
+                  {groupedResults.found.length}
+                </span>
+              </button>
 
-                    {isFound ? (
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex shrink-0 items-center gap-1 text-[11px] text-gray-300 underline-offset-2 transition-colors hover:text-gray-100 hover:underline"
-                      >
-                        <span>Profile</span>
-                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                      </a>
+              {expandedGroups.found && (
+                <ul className="nodrag nowheel max-h-44 divide-y divide-gray-800/80 overflow-y-auto border-t border-gray-800">
+                  {groupedResults.found.length === 0 ? (
+                    <li className="px-2.5 py-2 text-[11px] text-gray-500">
+                      No matching profiles found.
+                    </li>
+                  ) : (
+                    groupedResults.found.map((item) => {
+                      const siteName = getIdentityResultSiteName(item);
+                      return (
+                        <li
+                          key={`found-${siteName}-${item.url}`}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
+                              aria-label="Found"
+                            />
+                            <span className="truncate font-medium text-gray-100">
+                              {siteName}
+                            </span>
+                          </div>
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex shrink-0 items-center gap-1 text-[11px] text-emerald-400 underline-offset-2 transition-colors hover:text-emerald-300 hover:underline"
+                          >
+                            <span>Profile</span>
+                            <ExternalLink
+                              className="h-3 w-3"
+                              aria-hidden="true"
+                            />
+                          </a>
+                        </li>
+                      );
+                    })
+                  )}
+                </ul>
+              )}
+            </div>
+
+            {/* 2. BLOCKED / INCONCLUSIVE Group (Amber indicator + WAF hint & disclaimer) */}
+            <div className="overflow-hidden rounded-md border border-gray-800 bg-gray-950">
+              <button
+                type="button"
+                onClick={() => toggleGroup('blocked')}
+                aria-expanded={expandedGroups.blocked}
+                data-testid={`identity-group-blocked-${id}`}
+                className="nodrag flex w-full flex-col gap-0.5 px-2.5 py-1.5 text-left transition-colors hover:bg-gray-900"
+              >
+                <div className="flex w-full items-center justify-between gap-2 text-xs">
+                  <span className="flex items-center gap-2 font-medium text-amber-400">
+                    {expandedGroups.blocked ? (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0" />
                     ) : (
-                      <span className="shrink-0 text-[10px] text-gray-600">
-                        Not found
-                      </span>
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                     )}
-                  </li>
-                );
-              })}
-            </ul>
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />
+                    <span>Blocked / Inconclusive</span>
+                  </span>
+                  <span className="rounded bg-amber-950/60 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-amber-300">
+                    {groupedResults.blocked.length}
+                  </span>
+                </div>
+                <span className="pl-5 text-[10px] text-amber-300/75">
+                  WAF or rate-limited — result is unknown, not negative
+                </span>
+              </button>
+
+              {expandedGroups.blocked && (
+                <div className="border-t border-gray-800">
+                  <p className="border-b border-gray-800/80 bg-amber-950/20 px-2.5 py-1.5 text-[10px] leading-snug text-amber-200/80">
+                    These sites returned 403/429 or a CAPTCHA. The user may or
+                    may not exist there — do not treat as negative.
+                  </p>
+                  <ul className="nodrag nowheel max-h-40 divide-y divide-gray-800/80 overflow-y-auto">
+                    {groupedResults.blocked.length === 0 ? (
+                      <li className="px-2.5 py-2 text-[11px] text-gray-500">
+                        No WAF or rate-limited responses.
+                      </li>
+                    ) : (
+                      groupedResults.blocked.map((item) => {
+                        const siteName = getIdentityResultSiteName(item);
+                        return (
+                          <li
+                            key={`blocked-${siteName}-${item.url}`}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span
+                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
+                                aria-label="Blocked"
+                              />
+                              <span className="truncate text-gray-200">
+                                {siteName}
+                              </span>
+                            </div>
+                            <a
+                              href={item.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex shrink-0 items-center gap-1 text-[11px] text-amber-400/90 underline-offset-2 transition-colors hover:text-amber-300 hover:underline"
+                            >
+                              <span>Verify</span>
+                              <ExternalLink
+                                className="h-3 w-3"
+                                aria-hidden="true"
+                              />
+                            </a>
+                          </li>
+                        );
+                      })
+                    )}
+                  </ul>
+                </div>
+              )}
+            </div>
+
+            {/* 3. NOT FOUND Group (Muted gray, default collapsed) */}
+            <div className="overflow-hidden rounded-md border border-gray-800 bg-gray-950">
+              <button
+                type="button"
+                onClick={() => toggleGroup('notFound')}
+                aria-expanded={expandedGroups.notFound}
+                data-testid={`identity-group-not-found-${id}`}
+                className="nodrag flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-gray-900"
+              >
+                <span className="flex items-center gap-2 font-medium text-gray-400">
+                  {expandedGroups.notFound ? (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-gray-600" />
+                  <span>Not Found</span>
+                </span>
+                <span className="rounded bg-gray-900 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-gray-500">
+                  {groupedResults.notFound.length}
+                </span>
+              </button>
+
+              {expandedGroups.notFound && (
+                <ul className="nodrag nowheel max-h-40 divide-y divide-gray-800/80 overflow-y-auto border-t border-gray-800">
+                  {groupedResults.notFound.length === 0 ? (
+                    <li className="px-2.5 py-2 text-[11px] text-gray-500">
+                      None.
+                    </li>
+                  ) : (
+                    groupedResults.notFound.map((item) => {
+                      const siteName = getIdentityResultSiteName(item);
+                      return (
+                        <li
+                          key={`notfound-${siteName}-${item.url}`}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1 text-xs"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-gray-600"
+                              aria-label="Not found"
+                            />
+                            <span className="truncate text-gray-500">
+                              {siteName}
+                            </span>
+                          </div>
+                          <span className="shrink-0 text-[10px] text-gray-600">
+                            {item.reason === 'regex_rejected'
+                              ? 'Invalid format'
+                              : 'Not found'}
+                          </span>
+                        </li>
+                      );
+                    })
+                  )}
+                </ul>
+              )}
+            </div>
+
+            {/* 4. UNKNOWN Group (Muted gray, default collapsed) */}
+            <div className="overflow-hidden rounded-md border border-gray-800 bg-gray-950">
+              <button
+                type="button"
+                onClick={() => toggleGroup('unknown')}
+                aria-expanded={expandedGroups.unknown}
+                data-testid={`identity-group-unknown-${id}`}
+                className="nodrag flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-gray-900"
+              >
+                <span className="flex items-center gap-2 font-medium text-gray-400">
+                  {expandedGroups.unknown ? (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-gray-600" />
+                  <span>Unknown</span>
+                </span>
+                <span className="rounded bg-gray-900 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-gray-500">
+                  {groupedResults.unknown.length}
+                </span>
+              </button>
+
+              {expandedGroups.unknown && (
+                <ul className="nodrag nowheel max-h-40 divide-y divide-gray-800/80 overflow-y-auto border-t border-gray-800">
+                  {groupedResults.unknown.length === 0 ? (
+                    <li className="px-2.5 py-2 text-[11px] text-gray-500">
+                      None.
+                    </li>
+                  ) : (
+                    groupedResults.unknown.map((item) => {
+                      const siteName = getIdentityResultSiteName(item);
+                      return (
+                        <li
+                          key={`unknown-${siteName}-${item.url}`}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1 text-xs"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-gray-600"
+                              aria-label="Unknown"
+                            />
+                            <span className="truncate text-gray-500">
+                              {siteName}
+                            </span>
+                          </div>
+                          <span className="shrink-0 text-[10px] text-gray-600">
+                            {item.reason === 'timeout' ? 'Timeout' : 'Unknown'}
+                          </span>
+                        </li>
+                      );
+                    })
+                  )}
+                </ul>
+              )}
+            </div>
           </div>
         )}
 
@@ -239,7 +509,7 @@ export function IdentityNode({ id, data, selected }: NodeProps<IdentityNodeData>
             <button
               type="button"
               onClick={handleAnalyzeFootprint}
-              disabled={isAnalyzing || foundCount === 0}
+              disabled={isAnalyzing || actionableCount === 0}
               data-testid={`identity-analyze-btn-${id}`}
               className="nodrag flex w-full items-center justify-center gap-1.5 rounded-md border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-100 transition-colors hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
             >

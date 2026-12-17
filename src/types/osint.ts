@@ -13,6 +13,7 @@ import type { ExtractedImageMetadata } from '../utils/imageMeta';
 import type { ReverseImageSearchResult } from '../utils/reverseSearch';
 import type {
   IdentityQueryType,
+  IdentityScanSummary,
   IdentitySearchResultItem,
 } from '../utils/identitySearch';
 import type { DomainDnsRecords } from '../utils/domainRecon';
@@ -301,6 +302,8 @@ export interface IdentityNodeData {
   query: string;
   queryType: IdentityQueryType;
   lastCheckedQuery?: string | null;
+  summary?: IdentityScanSummary | null;
+  durationMs?: number | null;
   results: IdentitySearchResultItem[];
   aiAnalysis?: string | null;
   aiModelUsed?: string | null;

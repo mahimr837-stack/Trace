@@ -15,7 +15,7 @@
   ],
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && cd mobile && vite build && cd .. && mkdir -p dist/src && cp -r src/assets dist/src/ && esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=server.js",
+    "build": "vite build && cd mobile && vite build && cd .. && node -e \"const fs=require('fs');fs.mkdirSync('dist/src',{recursive:true});fs.cpSync('src/assets','dist/src/assets',{recursive:true})\" && esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=server.js",
     "start": "NODE_ENV=production node server.js",
     "preview": "vite preview",
     "clean": "rm -rf dist mobile/dist server.js",

@@ -1,5 +1,9 @@
 import type { Edge, Node } from 'reactflow';
 import type { OsintNode, OsintNodeData } from '../types/osint';
+import {
+  getIdentityResultSiteName,
+  isIdentityResultFound,
+} from './identitySearch';
 
 export type EntityCategory =
   | 'Target'
@@ -357,11 +361,14 @@ function extractNodeEntities(node: Node): ExtractedNodeEntities | null {
         value: query || title,
       };
       for (const item of (data.results ?? [])
-        .filter((r) => r.status === 'found')
+        .filter((r) => isIdentityResultFound(r))
         .slice(0, 4)) {
         relations.push({
           edgeLabel: 'found on',
-          target: { category: 'Asset', value: item.platform },
+          target: {
+            category: 'Asset',
+            value: getIdentityResultSiteName(item),
+          },
         });
       }
       return { primary, relations };

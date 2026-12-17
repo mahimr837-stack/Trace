@@ -4,6 +4,10 @@ import type {
   IntelMetadata,
   OsintNode,
 } from '../types/osint';
+import {
+  getIdentityResultSiteName,
+  isIdentityResultFound,
+} from './identitySearch';
 
 export interface CompiledCaseMetadata {
   caseId: string;
@@ -160,8 +164,11 @@ function summarizeNodeForDossier(
         },
         results: {
           foundProfiles: node.data.results
-            .filter((r) => r.status === 'found')
-            .map((r) => ({ platform: r.platform, url: r.url })),
+            .filter((r) => isIdentityResultFound(r))
+            .map((r) => ({
+              platform: getIdentityResultSiteName(r),
+              url: r.url,
+            })),
           totalChecked: node.data.results.length,
         },
         aiAnalysis: node.data.aiAnalysis ?? null,
