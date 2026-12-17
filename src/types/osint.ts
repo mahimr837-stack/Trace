@@ -9,7 +9,10 @@ import type {
   ArchiveReconResult,
   ArchiveSnapshot,
 } from '../utils/archiveOsint';
-import type { ExtractedImageMetadata } from '../utils/imageMeta';
+import type {
+  ExtractedImageMetadata,
+} from '../utils/imageMeta';
+import type { FaceBoundingBox } from '../utils/faceDetectionHelpers';
 import type { ReverseImageSearchResult } from '../utils/reverseSearch';
 import type {
   IdentityQueryType,
@@ -178,7 +181,12 @@ export interface FaceNodeData {
   kind: 'face';
   title: string;
   faceCount?: number | null;
+  avgConfidence?: number | null;
+  detections?: FaceBoundingBox[];
+  uploadedImageUrl?: string | null;
+  uploadedFileName?: string | null;
   sourceTitle?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface VideoExtractedFrame {
@@ -269,6 +277,7 @@ export interface SuspectNodeData {
   lastCompiledPrompt?: string | null;
   lastSourceSummary?: string | null;
   lastProviderLabel?: string | null;
+  metadata?: IntelMetadata;
 }
 
 export interface ShodanNodeData {

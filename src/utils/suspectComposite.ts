@@ -1,5 +1,5 @@
 import type { Edge } from 'reactflow';
-import type { OsintNode } from '../types/osint';
+import type { IntelMetadata, OsintNode } from '../types/osint';
 import {
   ApiAuthError,
   getActiveCustomProvider,
@@ -18,6 +18,22 @@ export const DALLE_MODEL_ID = 'dall-e-3';
 export const OPENAI_IMAGES_ENDPOINT =
   'https://api.openai.com/v1/images/generations';
 export const SERVER_IMAGE_GENERATE_ENDPOINT = '/api/image/generate';
+export const CONCEPTUAL_MOCKUP_TITLE = 'Conceptual Face Mockup (NOT forensic)';
+export const CONCEPTUAL_MOCKUP_WARNING =
+  'This generates an AI approximation for conceptual visualization only. Do not use for identification. For forensic composites, use SketchCop / FACES / Fidentis.';
+export const CONCEPTUAL_MOCKUP_PROVENANCE_SOURCE =
+  'AI Generation (not evidentiary)';
+
+export function buildConceptualMockupMetadata(
+  collectionTime: string = new Date().toISOString(),
+): IntelMetadata {
+  return {
+    collectionTime,
+    observation: 'RETRIEVED',
+    confidence: 'LOW',
+    source: CONCEPTUAL_MOCKUP_PROVENANCE_SOURCE,
+  };
+}
 
 export interface SuspectContextItem {
   nodeId: string;

@@ -742,14 +742,14 @@ function OsintCanvas({ projectId, onBackToDashboard }: OsintCanvasProps) {
               onDragStart={(e) => handleToolbarNodeDragStart(e, 'suspectNode')}
               onDragEnd={handleToolbarNodeDragEnd}
               onClick={() => deployNode('suspectNode')}
-              aria-label="Add Suspect Node"
+              aria-label="Add Mockup Node"
               data-testid="add-suspect-node-btn"
               data-node-type="suspectNode"
-              title="Click to add or drag onto canvas"
+              title="Mockup — Conceptual Face Mockup (NOT forensic)"
               className="inline-flex cursor-grab select-none items-center gap-1 rounded-lg px-1 py-1.5 text-[11px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100 hover:text-neutral-900 active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 whitespace-nowrap shrink-0"
             >
               <UserRoundSearch className="h-3 w-3 text-[#ff4d4d] pointer-events-none" />
-              <span className="pointer-events-none">Suspect</span>
+              <span className="pointer-events-none">Mockup</span>
             </button>
 
             <button

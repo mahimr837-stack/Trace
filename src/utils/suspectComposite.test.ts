@@ -4,9 +4,13 @@ import type { Edge } from 'reactflow';
 import type { OsintNode } from '../types/osint';
 import { HANDLE_IDS } from './osintGraph';
 import {
+  buildConceptualMockupMetadata,
   buildOpenAiDalleRequest,
   buildServerImageGenerationRequest,
   buildSuspectCompositePrompt,
+  CONCEPTUAL_MOCKUP_PROVENANCE_SOURCE,
+  CONCEPTUAL_MOCKUP_TITLE,
+  CONCEPTUAL_MOCKUP_WARNING,
   DALLE_MODEL_ID,
   extractOpenAiDalleImageUrl,
   IMAGEN_MODEL_ID,
@@ -14,6 +18,7 @@ import {
   resolveSuspectContextForNode,
   SERVER_IMAGE_GENERATE_ENDPOINT,
 } from './suspectComposite';
+import { createOsintNode } from './osintGraph';
 
 test('buildSuspectCompositePrompt formats description and connected context with exact forensic prefix', () => {
   const prompt = buildSuspectCompositePrompt({
@@ -147,4 +152,29 @@ test('builds OpenAI DALL-E 3 request and server proxy payload for Google Imagen 
   assert.equal(serverSpec.url, SERVER_IMAGE_GENERATE_ENDPOINT);
   assert.equal(serverSpec.body.provider, 'google');
   assert.equal(serverSpec.body.images.length, 1);
+});
+
+test('rebrands suspectNode as Conceptual Face Mockup (NOT forensic) with LOW non-evidentiary provenance', () => {
+  assert.equal(CONCEPTUAL_MOCKUP_TITLE, 'Conceptual Face Mockup (NOT forensic)');
+  assert.equal(
+    CONCEPTUAL_MOCKUP_WARNING,
+    'This generates an AI approximation for conceptual visualization only. Do not use for identification. For forensic composites, use SketchCop / FACES / Fidentis.',
+  );
+
+  const meta = buildConceptualMockupMetadata('2026-12-17T18:45:00.000Z');
+  assert.deepEqual(meta, {
+    collectionTime: '2026-12-17T18:45:00.000Z',
+    observation: 'RETRIEVED',
+    confidence: 'LOW',
+    source: CONCEPTUAL_MOCKUP_PROVENANCE_SOURCE,
+  });
+  assert.equal(meta.source, 'AI Generation (not evidentiary)');
+
+  const node = createOsintNode({
+    nodeType: 'suspectNode',
+    index: 1,
+    existingNodes: [],
+  });
+  assert.equal(node.data.kind, 'suspect');
+  assert.equal(node.data.title, 'Conceptual Face Mockup (NOT forensic)');
 });

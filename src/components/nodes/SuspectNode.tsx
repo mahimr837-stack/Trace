@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
 import {
   AlertCircle,
+  AlertTriangle,
   Loader2,
   Sparkles,
   UserCheck,
@@ -11,11 +12,21 @@ import type { SuspectNodeData } from '../../types/osint';
 import { useCanvasStore } from '../../store/useCanvasStore';
 import { HANDLE_IDS } from '../../utils/osintGraph';
 import {
+  CONCEPTUAL_MOCKUP_TITLE,
+  CONCEPTUAL_MOCKUP_WARNING,
   DALLE_MODEL_ID,
   IMAGEN_MODEL_ID,
   resolveSuspectContextForNode,
 } from '../../utils/suspectComposite';
 import { getProviderMeta } from '../../utils/llmProviders';
+import { IntelProvenanceBadge } from './IntelProvenanceBadge';
+
+function normalizeDisplayMockupTitle(rawTitle: string): string {
+  if (!rawTitle.trim() || /^Suspect Composite(\s+\d+)?$/i.test(rawTitle.trim())) {
+    return CONCEPTUAL_MOCKUP_TITLE;
+  }
+  return rawTitle;
+}
 
 export function SuspectNode({
   id,
@@ -46,6 +57,7 @@ export function SuspectNode({
     [id, nodes, edges],
   );
 
+  const displayTitle = normalizeDisplayMockupTitle(data.title);
   const suspectImageUrl = storeSuspectImageUrl ?? data.suspectImageUrl ?? null;
   const providerMeta = getProviderMeta(provider);
   const activeImageModelLabel =
@@ -83,27 +95,28 @@ export function SuspectNode({
         type="target"
         position={Position.Left}
         id={HANDLE_IDS.SUSPECT_IN}
-        aria-label={`Context input for ${data.title}`}
+        aria-label={`Context input for ${displayTitle}`}
         className="!h-3.5 !w-3.5 !border-2 !border-white !bg-[#ff4d4d] !shadow-xs"
       />
 
       {/* Header */}
       <div className="border-b border-neutral-100 px-4 py-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <UserRoundSearch className="h-4 w-4 shrink-0 text-[#ff4d4d]" />
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <UserRoundSearch className="h-4 w-4 shrink-0 text-amber-600" />
             <input
               type="text"
-              value={data.title}
+              value={displayTitle}
               onChange={(e) =>
                 updateSuspectNodeData(id, { title: e.target.value })
               }
+              placeholder={CONCEPTUAL_MOCKUP_TITLE}
               aria-label={`Title for ${id}`}
               className="nodrag w-full truncate rounded bg-transparent text-sm font-semibold text-neutral-900 focus:bg-neutral-50 focus:px-1.5 focus:outline-none"
             />
           </div>
-          <span className="shrink-0 rounded-md bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-600">
-            Composite
+          <span className="shrink-0 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+            Mockup
           </span>
         </div>
 
@@ -121,14 +134,24 @@ export function SuspectNode({
         </div>
       </div>
 
-      {/* Top Section: Suspect / Target Description Text Area */}
+      {/* Persistent Amber Non-Forensic Warning Banner */}
+      <div
+        role="note"
+        data-testid={`suspect-non-forensic-banner-${id}`}
+        className="flex items-start gap-2 border-b border-amber-200 bg-amber-50/90 px-4 py-2.5 text-[11px] leading-relaxed text-amber-950"
+      >
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+        <p>{CONCEPTUAL_MOCKUP_WARNING}</p>
+      </div>
+
+      {/* Top Section: Conceptual Description Text Area */}
       <div className="border-b border-neutral-100 px-4 py-3">
         <div className="mb-1.5 flex items-center justify-between">
           <label
             htmlFor={`suspect-desc-${id}`}
             className="text-xs font-medium text-neutral-700"
           >
-            Suspect / Target Description
+            Conceptual Face Description
           </label>
           <span className="text-[11px] text-neutral-400">
             Combines with wired nodes
@@ -143,16 +166,16 @@ export function SuspectNode({
             if (localError) setLocalError(null);
             updateSuspectNodeData(id, { descriptionPrompt: e.target.value });
           }}
-          placeholder="Describe physical traits, attire, age range, eyewear, distinguishing marks, or target features..."
+          placeholder="Describe conceptual physical traits, attire, age range, eyewear, or visual features for non-evidentiary mockup..."
           className="nodrag nowheel w-full resize-none rounded-lg border border-neutral-200 bg-neutral-50/70 px-3 py-2 text-xs leading-relaxed text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-400 focus:bg-white focus:outline-none"
         />
       </div>
 
-      {/* Middle Section: Generated Target Composite Image or Pulsing Skeleton / Loading Spinner */}
-      <div className="px-4 py-3">
-        <div className="mb-1.5 flex items-center justify-between">
+      {/* Middle Section: Generated Conceptual Mockup Image + Provenance */}
+      <div className="space-y-2.5 px-4 py-3">
+        <div className="flex items-center justify-between">
           <span className="text-[11px] font-medium text-neutral-500">
-            Forensic Composite Output
+            Conceptual AI Mockup (Non-Evidentiary)
           </span>
           {data.lastProviderLabel && !isGenerating && (
             <span className="font-mono-tabular text-[10px] text-neutral-400">
@@ -160,6 +183,8 @@ export function SuspectNode({
             </span>
           )}
         </div>
+
+        <IntelProvenanceBadge metadata={data.metadata} />
 
         <div
           data-testid={`suspect-preview-box-${id}`}
@@ -170,10 +195,10 @@ export function SuspectNode({
               data-testid={`suspect-loading-${id}`}
               className="flex h-full w-full animate-pulse flex-col items-center justify-center gap-2.5 bg-neutral-100/90 px-6 text-center"
             >
-              <Loader2 className="h-6 w-6 animate-spin text-[#ff4d4d]" />
+              <Loader2 className="h-6 w-6 animate-spin text-amber-600" />
               <div className="space-y-1">
                 <p className="text-xs font-medium text-neutral-700">
-                  Synthesizing forensic composite...
+                  Generating conceptual face mockup...
                 </p>
                 <p className="font-mono-tabular text-[11px] text-neutral-500">
                   {activeImageModelLabel}
@@ -183,7 +208,7 @@ export function SuspectNode({
           ) : suspectImageUrl && !imageLoadError ? (
             <img
               src={suspectImageUrl}
-              alt={`Generated forensic composite for ${data.title}`}
+              alt={`Conceptual AI face mockup for ${displayTitle}`}
               data-testid={`suspect-generated-img-${id}`}
               referrerPolicy="no-referrer"
               onError={() => setImageLoadError(true)}
@@ -197,11 +222,11 @@ export function SuspectNode({
             >
               <UserCheck className="h-7 w-7 stroke-[1.5] text-neutral-300" />
               <span className="text-xs font-medium text-neutral-500">
-                No composite generated yet
+                No conceptual mockup generated yet
               </span>
               <span className="text-[11px] leading-relaxed text-neutral-400">
-                Enter a suspect/target description or wire ImageNode, OCR, or
-                ChatNode context, then click Generate Target Image.
+                Enter a conceptual description or wire ImageNode, OCR, or
+                ChatNode context, then click Generate Mockup.
               </span>
             </div>
           )}
@@ -212,7 +237,7 @@ export function SuspectNode({
           <div
             role="alert"
             data-testid={`suspect-error-${id}`}
-            className="mt-2.5 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50/70 px-3 py-2 text-xs text-red-700"
+            className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50/70 px-3 py-2 text-xs text-red-700"
           >
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
             <span className="leading-relaxed">{localError}</span>
@@ -220,7 +245,7 @@ export function SuspectNode({
         )}
       </div>
 
-      {/* Bottom Section: Active Image Endpoint Badge + Generate Target Image Button */}
+      {/* Bottom Section: Active Image Endpoint Badge + Generate Mockup Button */}
       <div className="flex items-center justify-between gap-2 border-t border-neutral-100 bg-neutral-50/60 px-4 py-2.5">
         <span
           data-testid={`suspect-endpoint-label-${id}`}
@@ -243,19 +268,19 @@ export function SuspectNode({
             </>
           ) : (
             <>
-              <Sparkles className="h-3.5 w-3.5 text-[#ff4d4d]" />
-              <span>Generate Target Image</span>
+              <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+              <span>Generate Mockup</span>
             </>
           )}
         </button>
       </div>
 
-      {/* Right Output Handle: connects to ImageNode, ResultNode, or downstream forensics tools */}
+      {/* Right Output Handle: connects to ImageNode, ResultNode, or downstream visualization tools */}
       <Handle
         type="source"
         position={Position.Right}
         id={HANDLE_IDS.SUSPECT_OUT}
-        aria-label={`Composite output for ${data.title}`}
+        aria-label={`Mockup output for ${displayTitle}`}
         className="!h-3.5 !w-3.5 !border-2 !border-white !bg-[#ff4d4d] !shadow-xs"
       />
     </div>

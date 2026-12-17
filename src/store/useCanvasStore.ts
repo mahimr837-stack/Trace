@@ -138,6 +138,7 @@ import {
   type DagLayoutDirection,
 } from '../utils/dagLayout';
 import {
+  buildConceptualMockupMetadata,
   buildSuspectCompositePrompt,
   requestTargetImageGeneration,
   resolveSuspectContextForNode,
@@ -1975,7 +1976,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             data: {
               ...node.data,
               imageUrl: suspectImageUrl,
-              sourceLabel: `From ${suspectData.title}`,
+              sourceLabel: `AI Generation (not evidentiary) · ${suspectData.title}`,
             } satisfies ImageNodeData,
           };
         }
@@ -1985,13 +1986,14 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             data: {
               ...node.data,
               enhancedImageUrl: suspectImageUrl,
-              enhancedCaption: `Composite output from ${suspectData.title}`,
+              enhancedCaption: `Conceptual AI mockup (non-evidentiary) from ${suspectData.title}`,
               analysisText:
                 suspectData.lastCompiledPrompt ||
                 suspectData.descriptionPrompt ||
                 node.data.analysisText,
               sourceSummary:
-                suspectData.lastProviderLabel || 'Suspect Composite',
+                suspectData.lastProviderLabel ||
+                'AI Generation (not evidentiary)',
               updatedAt: nowTime,
               isError: false,
             } satisfies ResultNodeData,
@@ -9497,6 +9499,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         lastCompiledPrompt: compiledPrompt,
         lastSourceSummary: resolvedContext.summaryLabel,
         lastProviderLabel: providerLabel,
+        metadata: buildConceptualMockupMetadata(),
       });
       get().setSuspectImageUrl(suspectNodeId, imageUrl);
 

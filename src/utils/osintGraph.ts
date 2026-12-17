@@ -473,7 +473,7 @@ export function createOsintNode(params: {
         position: explicitPosition ?? { x: 670, y: 620 + offset },
         data: {
           kind: 'suspect',
-          title: `Suspect Composite ${index}`,
+          title: 'Conceptual Face Mockup (NOT forensic)',
           descriptionPrompt: '',
           suspectImageUrl: null,
           lastCompiledPrompt: null,
@@ -3918,9 +3918,9 @@ export function getConnectedSourceImageForNode(
   if (sourceNode.data.kind === 'suspect') {
     return {
       id: sourceNode.id,
-      title: sourceNode.data.title || 'Suspect Composite',
+      title: sourceNode.data.title || 'Conceptual Face Mockup (NOT forensic)',
       imageUrl: sourceNode.data.suspectImageUrl ?? null,
-      sourceLabel: 'Suspect Composite',
+      sourceLabel: 'AI Generation (not evidentiary)',
     };
   }
 
