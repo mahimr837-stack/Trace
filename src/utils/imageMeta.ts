@@ -29,6 +29,98 @@ export interface ExtractedIptcHighlights {
   location: string | null;
 }
 
+export interface DeepImageHashes {
+  md5: string;
+  sha1: string;
+  sha256: string;
+}
+
+export interface DeepImageFileFacts {
+  fileName: string | null;
+  fileSize: number;
+  fileType: string;
+  mimeType: string;
+  imageWidth: number | null;
+  imageHeight: number | null;
+  megapixels: number | null;
+}
+
+export interface JpegJfifInfo {
+  version: string;
+  densityUnitsCode: number;
+  resolutionUnit: string;
+  xResolution: number;
+  yResolution: number;
+  thumbnailWidth: number;
+  thumbnailHeight: number;
+}
+
+export interface JpegSofInfo {
+  marker: 'SOF0' | 'SOF1' | 'SOF2';
+  bitsPerSample: number;
+  height: number;
+  width: number;
+  colorComponents: number;
+  encodingProcess: string;
+  yCbCrSubSampling: string | null;
+  samplingFactors: Array<{ id: number; h: number; v: number }>;
+}
+
+export interface JpegStructure {
+  isValidJpeg: boolean;
+  jfif: JpegJfifInfo | null;
+  hasExif: boolean;
+  hasXmp: boolean;
+  hasIcc: boolean;
+  hasPhotoshopIrb: boolean;
+  hasIptcBlock: boolean;
+  iptcBlockSize: number;
+  sof: JpegSofInfo | null;
+  comments: string[];
+  dqtCount: number;
+  dhtCount: number;
+  reachedSos: boolean;
+}
+
+export interface DeepTagEntry {
+  tag: string;
+  value: string;
+}
+
+export interface DeepMetadataGroups {
+  exif: DeepTagEntry[];
+  iptc: DeepTagEntry[];
+  xmp: DeepTagEntry[];
+  icc: DeepTagEntry[];
+  mpf: DeepTagEntry[];
+  photoshop: DeepTagEntry[];
+  gps: DeepTagEntry[];
+  file: DeepTagEntry[];
+}
+
+export interface SocialSignature {
+  platform: string;
+  evidence: string;
+}
+
+export interface DeepMetadataField {
+  field: string;
+  value: string;
+}
+
+export interface DeepImageMetadata {
+  hashes: DeepImageHashes;
+  fileFacts: DeepImageFileFacts;
+  jpegStructure: JpegStructure | null;
+  groups: DeepMetadataGroups;
+  iptcDigest: string | null;
+  fields: DeepMetadataField[];
+  socialSignatures: SocialSignature[];
+  socialOrigin: string | null;
+  exifStripped: boolean;
+  rawHeaderHex: string;
+}
+
 export interface ExtractedImageMetadata {
   gps: ExtractedGpsMetadata | null;
   timestamp: string | null;
@@ -43,6 +135,7 @@ export interface ExtractedImageMetadata {
   iptc: ExtractedIptcHighlights;
   rawTags: Record<string, string>;
   tagCount: number;
+  deep?: DeepImageMetadata;
 }
 
 function readTagDescription(tag: unknown): string | null {
@@ -519,6 +612,7 @@ export function buildImageOsintAnalysisPrompt(params: {
 export async function fetchImageOsintMetadata(params: {
   imageUrl?: string | null;
   imageBase64?: string | null;
+  fileName?: string | null;
   fetchImpl?: typeof fetch;
 }): Promise<ExtractedImageMetadata> {
   const fetchFn = params.fetchImpl ?? fetch;
@@ -535,6 +629,7 @@ export async function fetchImageOsintMetadata(params: {
       body: JSON.stringify({
         ...(params.imageUrl ? { imageUrl: params.imageUrl } : {}),
         ...(params.imageBase64 ? { imageBase64: params.imageBase64 } : {}),
+        ...(params.fileName ? { fileName: params.fileName } : {}),
       }),
       signal: controller.signal,
     });

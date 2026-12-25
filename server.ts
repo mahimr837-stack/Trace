@@ -55,6 +55,7 @@ import {
   IMAGEN_MODEL_ID,
 } from './src/utils/suspectComposite';
 import { extractImageMetadataFromBuffer } from './src/utils/imageMeta';
+import { extractDeepImageMetadata } from './src/utils/imageMetaDeep';
 import {
   buildReverseImageDeepLink,
   isPublicHttpImageUrl,
@@ -2169,6 +2170,7 @@ export async function startServer() {
       imageUrl?: unknown;
       imageBase64?: unknown;
       image?: unknown;
+      fileName?: unknown;
     };
     const rawBase64 =
       typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
@@ -2176,6 +2178,10 @@ export async function startServer() {
       typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
     const rawFallback =
       typeof body.image === 'string' ? body.image.trim() : '';
+    let resolvedFileName =
+      typeof body.fileName === 'string' && body.fileName.trim()
+        ? body.fileName.trim()
+        : undefined;
 
     const candidate = rawBase64 || rawUrl || rawFallback;
     if (!candidate) {
@@ -2223,6 +2229,14 @@ export async function startServer() {
           return;
         }
         imageBuffer = Buffer.from(arrBuf);
+        if (!resolvedFileName) {
+          try {
+            const base = path.posix.basename(new URL(candidate).pathname);
+            if (base && base !== '/') resolvedFileName = decodeURIComponent(base);
+          } catch {
+            // ignore URL basename error
+          }
+        }
       } else if (candidate.startsWith('/src/assets/')) {
         // 3. Local bundled sample asset path (strictly confined to src/assets or dist/src/assets)
         const serverRoot = path.dirname(fileURLToPath(import.meta.url));
@@ -2242,6 +2256,9 @@ export async function startServer() {
             fs.existsSync(resolved)
           ) {
             imageBuffer = await fsp.readFile(resolved);
+            if (!resolvedFileName) {
+              resolvedFileName = path.basename(resolved);
+            }
             break;
           }
         }
@@ -2270,10 +2287,14 @@ export async function startServer() {
       }
 
       const metadata = extractImageMetadataFromBuffer(imageBuffer);
+      const deep = extractDeepImageMetadata(imageBuffer, resolvedFileName);
       console.log(
-        `[api] POST /api/osint/image-meta succeeded (bytes=${imageBuffer.length}, tags=${metadata.tagCount}, exif=${Object.keys(metadata.categories.EXIF).length}, xmp=${Object.keys(metadata.categories.XMP).length}, iptc=${Object.keys(metadata.categories.IPTC).length}, icc=${Object.keys(metadata.categories.ICC).length}, thumb=${Object.keys(metadata.categories.Thumbnail).length}, gps=${metadata.gps ? metadata.gps.formatted : 'none'})`,
+        `[api] POST /api/osint/image-meta succeeded (bytes=${imageBuffer.length}, tags=${metadata.tagCount}, deepFields=${deep.fields.length}, exif=${Object.keys(metadata.categories.EXIF).length}, xmp=${Object.keys(metadata.categories.XMP).length}, iptc=${Object.keys(metadata.categories.IPTC).length}, icc=${Object.keys(metadata.categories.ICC).length}, thumb=${Object.keys(metadata.categories.Thumbnail).length}, gps=${metadata.gps ? metadata.gps.formatted : 'none'}, social=${deep.socialOrigin ?? 'none'}, exifStripped=${deep.exifStripped})`,
       );
-      res.json(metadata);
+      res.json({
+        ...metadata,
+        deep,
+      });
     } catch (error) {
       const isTimeout = error instanceof UpstreamTimeoutError;
       const message = isTimeout

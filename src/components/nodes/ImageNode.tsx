@@ -12,8 +12,11 @@ import {
 } from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
 import {
+  AlertTriangle,
+  Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Crop,
   ExternalLink,
   Image as ImageIcon,
@@ -88,12 +91,17 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
     xmp: boolean;
     iptc: boolean;
     raw: boolean;
+    detailed: boolean;
+    rawHex: boolean;
   }>({
     exif: true,
     xmp: true,
     iptc: true,
     raw: false,
+    detailed: false,
+    rawHex: false,
   });
+  const [copiedDeepJson, setCopiedDeepJson] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
   const [selectedEngines, setSelectedEngines] = useState<ReverseImageEngineId[]>([
@@ -146,10 +154,19 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
       setMetaError(null);
       try {
         const isDataUrl = data.imageUrl!.startsWith('data:');
+        const labelCandidate = data.sourceLabel?.trim();
+        const fileName =
+          labelCandidate &&
+          labelCandidate !== 'Unassigned' &&
+          labelCandidate !== 'Image URL' &&
+          !labelCandidate.startsWith('From ')
+            ? labelCandidate
+            : undefined;
         const metadata = await fetchImageOsintMetadata({
           ...(isDataUrl
             ? { imageBase64: data.imageUrl }
             : { imageUrl: data.imageUrl }),
+          ...(fileName ? { fileName } : {}),
         });
         if (cancelled) return;
         updateImageNodeData(id, {
@@ -580,11 +597,34 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
         metadata.iptc?.location ||
         iptcTagEntries.length > 0),
   );
-  const hasAnyMetaSection =
-    hasExifSection || hasXmpSection || hasIptcSection || rawTagEntries.length > 0;
+  const deepMeta = metadata?.deep ?? null;
+  const detailedFieldEntries = useMemo(() => {
+    if (!deepMeta?.fields) return [];
+    return deepMeta.fields.filter((entry) => entry.field !== 'RawHeaderHex');
+  }, [deepMeta]);
 
-  const toggleMetaSection = (key: 'exif' | 'xmp' | 'iptc' | 'raw') => {
+  const hasAnyMetaSection =
+    hasExifSection ||
+    hasXmpSection ||
+    hasIptcSection ||
+    rawTagEntries.length > 0 ||
+    Boolean(deepMeta);
+
+  const toggleMetaSection = (
+    key: 'exif' | 'xmp' | 'iptc' | 'raw' | 'detailed' | 'rawHex',
+  ) => {
     setOpenMetaSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleCopyDeepJson = async () => {
+    if (!deepMeta) return;
+    try {
+      await navigator.clipboard?.writeText(JSON.stringify(deepMeta, null, 2));
+      setCopiedDeepJson(true);
+      setTimeout(() => setCopiedDeepJson(false), 1500);
+    } catch {
+      setCopiedDeepJson(false);
+    }
   };
   const reverseResults = data.reverseSearchResults ?? [];
   const groupedReverseResults = useMemo(() => {
@@ -849,16 +889,38 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
             data-testid={`image-meta-panel-${id}`}
             className="nodrag nopan rounded-lg border border-gray-800 bg-gray-950/90 p-2.5 text-[11px]"
           >
-            <div className="mb-1.5 flex items-center justify-between">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
               <span className="font-medium tracking-wide text-gray-400 uppercase text-[10px]">
                 Forensic Metadata
               </span>
-              {metadata?.fileType && (
-                <span className="font-mono text-[10px] text-gray-500">
-                  {metadata.fileType}
-                  {metadata.dimensions ? ` · ${metadata.dimensions}` : ''}
-                </span>
-              )}
+              <div className="flex min-w-0 items-center gap-1.5">
+                {metadata?.fileType && (
+                  <span className="truncate font-mono text-[10px] text-gray-500">
+                    {metadata.fileType}
+                    {metadata.dimensions ? ` · ${metadata.dimensions}` : ''}
+                  </span>
+                )}
+                {deepMeta && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyDeepJson()}
+                    data-testid={`copy-deep-json-btn-${id}`}
+                    className="inline-flex shrink-0 items-center gap-1 rounded border border-gray-800 bg-gray-900 px-1.5 py-0.5 text-[9px] font-medium text-gray-300 transition-colors hover:border-gray-700 hover:text-gray-100 cursor-pointer"
+                  >
+                    {copiedDeepJson ? (
+                      <>
+                        <Check className="h-2.5 w-2.5 text-emerald-400" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-2.5 w-2.5 text-gray-400" />
+                        <span>Copy JSON</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
             </div>
 
             {isLoadingMeta ? (
@@ -879,6 +941,32 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
             ) : metadata ? (
               hasAnyMetaSection ? (
                 <div className="space-y-1.5">
+                  {/* Social Signature Warning Banner (e.g. Facebook FBMD) */}
+                  {deepMeta?.socialOrigin && (
+                    <div
+                      data-testid={`social-signature-banner-${id}`}
+                      className="flex items-start gap-2 rounded border border-amber-800/70 bg-amber-950/40 px-2 py-1.5 text-[10px] leading-snug text-amber-200"
+                    >
+                      <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-400" />
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-medium text-amber-100">
+                          {deepMeta.socialOrigin}
+                        </div>
+                        {deepMeta.socialSignatures.map((sig, idx) => (
+                          <div
+                            key={`${sig.platform}-${idx}`}
+                            className="break-words text-amber-200/80"
+                          >
+                            <span className="font-mono uppercase text-amber-300">
+                              {sig.platform}
+                            </span>
+                            : {sig.evidence}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* 1. EXIF Data (Camera, GPS, Time) */}
                   {hasExifSection && (
                     <div className="rounded border border-gray-800 bg-gray-900/60">
@@ -1128,6 +1216,88 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
                             </div>
                           ))}
                         </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 5. Detailed Metadata (ExifTool-style Field | Value table) */}
+                  {deepMeta && detailedFieldEntries.length > 0 && (
+                    <div className="rounded border border-gray-800 bg-gray-950">
+                      <button
+                        type="button"
+                        onClick={() => toggleMetaSection('detailed')}
+                        data-testid={`toggle-detailed-meta-${id}`}
+                        className="flex w-full items-center justify-between px-2 py-1.5 text-[10px] font-medium uppercase tracking-wide text-gray-300 hover:text-gray-100 cursor-pointer"
+                      >
+                        <span>
+                          Detailed Metadata (ExifTool-style) ({detailedFieldEntries.length})
+                        </span>
+                        {openMetaSections.detailed ? (
+                          <ChevronDown className="h-3 w-3 text-gray-400" />
+                        ) : (
+                          <ChevronRight className="h-3 w-3 text-gray-400" />
+                        )}
+                      </button>
+                      {openMetaSections.detailed && (
+                        <div
+                          data-testid={`detailed-meta-table-${id}`}
+                          className="nowheel max-h-56 overflow-y-auto border-t border-gray-800 bg-gray-950"
+                        >
+                          <table className="w-full table-fixed border-collapse font-mono text-[10px] leading-relaxed text-gray-300">
+                            <thead className="sticky top-0 bg-gray-900 text-gray-400">
+                              <tr className="border-b border-gray-800">
+                                <th className="w-2/5 px-2 py-1 text-left font-medium">
+                                  Field
+                                </th>
+                                <th className="w-3/5 px-2 py-1 text-left font-medium">
+                                  Value
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {detailedFieldEntries.map((entry, idx) => (
+                                <tr
+                                  key={`${entry.field}-${idx}`}
+                                  className="border-b border-gray-800/70 last:border-b-0"
+                                >
+                                  <td className="break-words px-2 py-1 align-top text-gray-400">
+                                    {entry.field}
+                                  </td>
+                                  <td className="break-all px-2 py-1 align-top text-gray-300">
+                                    {entry.value}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 6. Raw Header Hex Dump */}
+                  {deepMeta?.rawHeaderHex && (
+                    <div className="rounded border border-gray-800 bg-gray-950">
+                      <button
+                        type="button"
+                        onClick={() => toggleMetaSection('rawHex')}
+                        data-testid={`toggle-raw-hex-${id}`}
+                        className="flex w-full items-center justify-between px-2 py-1.5 text-[10px] font-medium uppercase tracking-wide text-gray-300 hover:text-gray-100 cursor-pointer"
+                      >
+                        <span>Raw Header Hex</span>
+                        {openMetaSections.rawHex ? (
+                          <ChevronDown className="h-3 w-3 text-gray-400" />
+                        ) : (
+                          <ChevronRight className="h-3 w-3 text-gray-400" />
+                        )}
+                      </button>
+                      {openMetaSections.rawHex && (
+                        <pre
+                          data-testid={`raw-hex-pre-${id}`}
+                          className="nowheel max-h-40 overflow-auto border-t border-gray-800 bg-gray-950 p-2 font-mono text-[9px] leading-relaxed text-gray-300"
+                        >
+                          {deepMeta.rawHeaderHex}
+                        </pre>
                       )}
                     </div>
                   )}
