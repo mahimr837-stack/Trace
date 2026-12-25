@@ -598,10 +598,20 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
         iptcTagEntries.length > 0),
   );
   const deepMeta = metadata?.deep ?? null;
-  const detailedFieldEntries = useMemo(() => {
-    if (!deepMeta?.fields) return [];
-    return deepMeta.fields.filter((entry) => entry.field !== 'RawHeaderHex');
+  const formatBadgeLabel =
+    deepMeta?.format && deepMeta.format !== 'unknown'
+      ? deepMeta.format.toUpperCase()
+      : metadata?.fileType ?? null;
+  const detailedFieldCount = useMemo(() => {
+    if (!deepMeta?.fields) return 0;
+    return deepMeta.fields.filter((entry) => entry.field !== 'RawHeaderHex')
+      .length;
   }, [deepMeta]);
+  const detailedFieldEntries = useMemo(() => {
+    // Lazy-compute table rows only when the Detailed Metadata panel is expanded
+    if (!openMetaSections.detailed || !deepMeta?.fields) return [];
+    return deepMeta.fields.filter((entry) => entry.field !== 'RawHeaderHex');
+  }, [deepMeta, openMetaSections.detailed]);
 
   const hasAnyMetaSection =
     hasExifSection ||
@@ -890,14 +900,23 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
             className="nodrag nopan rounded-lg border border-gray-800 bg-gray-950/90 p-2.5 text-[11px]"
           >
             <div className="mb-1.5 flex items-center justify-between gap-2">
-              <span className="font-medium tracking-wide text-gray-400 uppercase text-[10px]">
-                Forensic Metadata
-              </span>
               <div className="flex min-w-0 items-center gap-1.5">
-                {metadata?.fileType && (
+                <span className="font-medium tracking-wide text-gray-400 uppercase text-[10px]">
+                  Forensic Metadata
+                </span>
+                {formatBadgeLabel && (
+                  <span
+                    data-testid={`image-format-badge-${id}`}
+                    className="shrink-0 rounded border border-gray-700 bg-gray-900 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wide text-gray-300"
+                  >
+                    {formatBadgeLabel}
+                  </span>
+                )}
+              </div>
+              <div className="flex min-w-0 items-center gap-1.5">
+                {metadata?.dimensions && (
                   <span className="truncate font-mono text-[10px] text-gray-500">
-                    {metadata.fileType}
-                    {metadata.dimensions ? ` · ${metadata.dimensions}` : ''}
+                    {metadata.dimensions}
                   </span>
                 )}
                 {deepMeta && (
@@ -1220,8 +1239,8 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
                     </div>
                   )}
 
-                  {/* 5. Detailed Metadata (ExifTool-style Field | Value table) */}
-                  {deepMeta && detailedFieldEntries.length > 0 && (
+                  {/* 5. Detailed Metadata (ExifTool-style Field | Value table, lazy-rendered) */}
+                  {deepMeta && detailedFieldCount > 0 && (
                     <div className="rounded border border-gray-800 bg-gray-950">
                       <button
                         type="button"
@@ -1230,7 +1249,7 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageNodeData>) {
                         className="flex w-full items-center justify-between px-2 py-1.5 text-[10px] font-medium uppercase tracking-wide text-gray-300 hover:text-gray-100 cursor-pointer"
                       >
                         <span>
-                          Detailed Metadata (ExifTool-style) ({detailedFieldEntries.length})
+                          Detailed Metadata (ExifTool-style) ({detailedFieldCount})
                         </span>
                         {openMetaSections.detailed ? (
                           <ChevronDown className="h-3 w-3 text-gray-400" />

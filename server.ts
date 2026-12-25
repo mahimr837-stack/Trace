@@ -2289,7 +2289,7 @@ export async function startServer() {
       const metadata = extractImageMetadataFromBuffer(imageBuffer);
       const deep = extractDeepImageMetadata(imageBuffer, resolvedFileName);
       console.log(
-        `[api] POST /api/osint/image-meta succeeded (bytes=${imageBuffer.length}, tags=${metadata.tagCount}, deepFields=${deep.fields.length}, exif=${Object.keys(metadata.categories.EXIF).length}, xmp=${Object.keys(metadata.categories.XMP).length}, iptc=${Object.keys(metadata.categories.IPTC).length}, icc=${Object.keys(metadata.categories.ICC).length}, thumb=${Object.keys(metadata.categories.Thumbnail).length}, gps=${metadata.gps ? metadata.gps.formatted : 'none'}, social=${deep.socialOrigin ?? 'none'}, exifStripped=${deep.exifStripped})`,
+        `[api] POST /api/osint/image-meta succeeded (format=${deep.format}, bytes=${imageBuffer.length}, tags=${metadata.tagCount}, deepFields=${deep.fields.length}, exif=${Object.keys(metadata.categories.EXIF).length}, xmp=${Object.keys(metadata.categories.XMP).length}, iptc=${Object.keys(metadata.categories.IPTC).length}, icc=${Object.keys(metadata.categories.ICC).length}, thumb=${Object.keys(metadata.categories.Thumbnail).length}, gps=${metadata.gps ? metadata.gps.formatted : 'none'}, social=${deep.socialOrigin ?? 'none'}, exifStripped=${deep.exifStripped})`,
       );
       res.json({
         ...metadata,

@@ -29,6 +29,17 @@ export interface ExtractedIptcHighlights {
   location: string | null;
 }
 
+export type ImageFormat =
+  | 'jpeg'
+  | 'png'
+  | 'gif'
+  | 'bmp'
+  | 'tiff'
+  | 'webp'
+  | 'heic'
+  | 'avif'
+  | 'unknown';
+
 export interface DeepImageHashes {
   md5: string;
   sha1: string;
@@ -56,7 +67,7 @@ export interface JpegJfifInfo {
 }
 
 export interface JpegSofInfo {
-  marker: 'SOF0' | 'SOF1' | 'SOF2';
+  marker: 'SOF0' | 'SOF1' | 'SOF2' | 'SOF3';
   bitsPerSample: number;
   height: number;
   width: number;
@@ -69,6 +80,7 @@ export interface JpegSofInfo {
 export interface JpegStructure {
   isValidJpeg: boolean;
   jfif: JpegJfifInfo | null;
+  jfxxThumbnailFormat?: string | null;
   hasExif: boolean;
   hasXmp: boolean;
   hasIcc: boolean;
@@ -79,7 +91,168 @@ export interface JpegStructure {
   comments: string[];
   dqtCount: number;
   dhtCount: number;
+  restartInterval?: number | null;
   reachedSos: boolean;
+}
+
+export interface PngTextChunk {
+  keyword: string;
+  value: string;
+}
+
+export interface PngPhysInfo {
+  pixelsPerUnitX: number;
+  pixelsPerUnitY: number;
+  unitCode: number;
+  unit: string;
+}
+
+export interface PngTimeInfo {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+  formatted: string;
+}
+
+export interface PngChrmInfo {
+  whiteX: number;
+  whiteY: number;
+  redX: number;
+  redY: number;
+  greenX: number;
+  greenY: number;
+  blueX: number;
+  blueY: number;
+}
+
+export interface PngStructure {
+  width: number;
+  height: number;
+  bitDepth: number;
+  colorTypeCode: number;
+  colorType: string;
+  compressionMethod: number;
+  filterMethod: number;
+  interlaceMethodCode: number;
+  interlaceMethod: string;
+  textChunks: PngTextChunk[];
+  hasExifChunk: boolean;
+  exifChunkSize: number;
+  iccProfile: { name: string; compressedSize: number } | null;
+  phys: PngPhysInfo | null;
+  time: PngTimeInfo | null;
+  gamma: number | null;
+  chrm: PngChrmInfo | null;
+  srgbIntent: string | null;
+  presentChunks: {
+    bKGD: boolean;
+    tRNS: boolean;
+    sBIT: boolean;
+    PLTE: boolean;
+  };
+  idatChunkCount: number;
+  idatTotalBytes: number;
+  reachedIend: boolean;
+}
+
+export interface WebpStructure {
+  riffSize: number;
+  chunks: string[];
+  vp8x: {
+    flagsByte: number;
+    icc: boolean;
+    alpha: boolean;
+    exif: boolean;
+    xmp: boolean;
+    animation: boolean;
+    canvasWidth: number;
+    canvasHeight: number;
+  } | null;
+  vp8: {
+    frameTag: number;
+    isKeyframe: boolean;
+    width: number | null;
+    height: number | null;
+  } | null;
+  vp8l: {
+    width: number;
+    height: number;
+    hasAlpha: boolean;
+  } | null;
+  hasExif: boolean;
+  exifSize: number;
+  hasXmp: boolean;
+  xmpSize: number;
+  hasIcc: boolean;
+  iccSize: number;
+  hasAnim: boolean;
+  animationFrameCount: number;
+}
+
+export interface GifStructure {
+  version: 'GIF87a' | 'GIF89a';
+  width: number;
+  height: number;
+  hasGlobalColorTable: boolean;
+  colorResolution: number;
+  sortFlag: boolean;
+  colorTableSize: number;
+  backgroundColorIndex: number;
+  pixelAspectRatio: number;
+  hasComment: boolean;
+  comments: string[];
+  commentText: string | null;
+  loopCount: number | null;
+  frameCount: number;
+  hasXmp: boolean;
+}
+
+export interface BmpStructure {
+  fileSizeHeader: number;
+  pixelDataOffset: number;
+  dibHeaderSize: number;
+  dibVersion: string;
+  width: number;
+  height: number;
+  planes: number;
+  bitDepth: number;
+  compressionCode: number;
+  compression: string;
+  imageSize: number;
+  xPixelsPerMeter: number | null;
+  yPixelsPerMeter: number | null;
+  colorsUsed: number | null;
+  colorsImportant: number | null;
+  colorSpace: string | null;
+  hasEmbeddedIcc: boolean;
+  iccProfileSize: number;
+}
+
+export interface TiffStructure {
+  endian: 'little' | 'big';
+  firstIfdOffset: number;
+  ifdCount: number;
+}
+
+export interface IsobmffStructure {
+  majorBrand: string;
+  minorVersion: number;
+  compatibleBrands: string[];
+  handledByExifReader: boolean;
+}
+
+export interface ContainerStructure {
+  jpeg?: JpegStructure;
+  png?: PngStructure;
+  webp?: WebpStructure;
+  gif?: GifStructure;
+  bmp?: BmpStructure;
+  tiff?: TiffStructure;
+  heic?: IsobmffStructure;
+  avif?: IsobmffStructure;
 }
 
 export interface DeepTagEntry {
@@ -109,8 +282,10 @@ export interface DeepMetadataField {
 }
 
 export interface DeepImageMetadata {
+  format: ImageFormat;
   hashes: DeepImageHashes;
   fileFacts: DeepImageFileFacts;
+  structure: ContainerStructure;
   jpegStructure: JpegStructure | null;
   groups: DeepMetadataGroups;
   iptcDigest: string | null;
