@@ -167,6 +167,21 @@ import {
   sanitizePasteQuery,
 } from './src/utils/pasteIntel';
 import {
+  createIpRateLimitMiddleware,
+  createNonLoopbackPinMiddleware,
+  DEFAULT_JSON_BODY_LIMIT,
+  DEFAULT_RATE_LIMIT_MAX,
+  DEFAULT_RATE_LIMIT_WINDOW_MS,
+  getLocalLanAddresses,
+  isAllowedWsOrigin,
+  isLoopbackAddress,
+  isValidPinMatch,
+  LARGE_BODY_ROUTES,
+  LARGE_JSON_BODY_LIMIT,
+  PinAttemptTracker,
+  securityHeadersMiddleware,
+} from './src/utils/serverSecurity';
+import {
   FaviconHashError,
   sanitizeFaviconDomain,
 } from './src/utils/faviconHash';
@@ -1237,22 +1252,6 @@ function generateSyncPin(): string {
   return crypto.randomInt(100_000, 1_000_000).toString();
 }
 
-function isValidPinMatch(candidate: string, expected: string): boolean {
-  const a = Buffer.from(candidate, 'utf8');
-  const b = Buffer.from(expected, 'utf8');
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
-}
-
-function isLoopbackAddress(address?: string): boolean {
-  if (!address) return false;
-  return (
-    address === '127.0.0.1' ||
-    address === '::1' ||
-    address === '::ffff:127.0.0.1'
-  );
-}
-
 export async function startServer() {
   if (isServerStarted) return;
   isServerStarted = true;
@@ -1260,6 +1259,7 @@ export async function startServer() {
   const host = process.env.HOST?.trim() || '127.0.0.1';
   const port = Number(process.env.PORT) || 3000;
   const wsPin = generateSyncPin();
+  const pinAttemptTracker = new PinAttemptTracker();
   const allowedOrigins = (
     process.env.CORS_ORIGINS ||
     'http://127.0.0.1:3000,http://localhost:3000,http://localhost:5173'
@@ -1267,8 +1267,28 @@ export async function startServer() {
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean);
+  const configuredLanIps = [
+    ...(process.env.LAN_IP
+      ? process.env.LAN_IP.split(',').map((ip) => ip.trim()).filter(Boolean)
+      : []),
+    ...getLocalLanAddresses(),
+  ];
   const osintTimeoutMs = Number(process.env.OSINT_TIMEOUT_MS) || 5_000;
 
+  const defaultJsonParser = express.json({ limit: DEFAULT_JSON_BODY_LIMIT });
+  const largeJsonParser = express.json({ limit: LARGE_JSON_BODY_LIMIT });
+  const identitySearchRateLimit = createIpRateLimitMiddleware({
+    maxRequests: DEFAULT_RATE_LIMIT_MAX,
+    windowMs: DEFAULT_RATE_LIMIT_WINDOW_MS,
+    label: '/api/osint/identity-search',
+  });
+  const domainReconRateLimit = createIpRateLimitMiddleware({
+    maxRequests: DEFAULT_RATE_LIMIT_MAX,
+    windowMs: DEFAULT_RATE_LIMIT_WINDOW_MS,
+    label: '/api/osint/domain-recon',
+  });
+
+  app.use(securityHeadersMiddleware);
   app.use(
     cors({
       origin(origin, callback) {
@@ -1278,7 +1298,22 @@ export async function startServer() {
       },
     }),
   );
-  app.use(express.json({ limit: '50mb' }));
+  // Global 1mb JSON body limit; upload/LLM/project-save routes use route-specific 50mb parser.
+  app.use((req, res, next) => {
+    if (LARGE_BODY_ROUTES.has(req.path)) {
+      next();
+      return;
+    }
+    defaultJsonParser(req, res, next);
+  });
+  // Require X-Trace-Pin header matching wsPin for all non-loopback /api/* requests (loopback exempt).
+  app.use(
+    '/api',
+    createNonLoopbackPinMiddleware({
+      expectedPin: wsPin,
+      pinAttemptTracker,
+    }),
+  );
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok' });
@@ -1740,8 +1775,8 @@ export async function startServer() {
     }
   };
 
-  app.post('/api/llm/generate', handleLlmGenerate);
-  app.post('/api/llm/complete', handleLlmGenerate);
+  app.post('/api/llm/generate', largeJsonParser, handleLlmGenerate);
+  app.post('/api/llm/complete', largeJsonParser, handleLlmGenerate);
 
   // Dedicated Gemini generation endpoint
   app.post('/api/gemini/generate', async (req: Request, res: Response) => {
@@ -2168,7 +2203,7 @@ export async function startServer() {
   });
 
   // Server-side Image OSINT & EXIF Metadata Extraction endpoint (accepts image URL or base64 payload)
-  app.post('/api/osint/image-meta', async (req: Request, res: Response) => {
+  app.post('/api/osint/image-meta', largeJsonParser, async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as {
       imageUrl?: unknown;
       imageBase64?: unknown;
@@ -2412,7 +2447,7 @@ export async function startServer() {
   });
 
   // Server-side Identity Resolution (Username / Email Enumeration) endpoint
-  app.post('/api/osint/identity-search', async (req: Request, res: Response) => {
+  app.post('/api/osint/identity-search', identitySearchRateLimit, async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as {
       query?: unknown;
       type?: unknown;
@@ -2474,7 +2509,7 @@ export async function startServer() {
   });
 
   // Server-side Network & Infrastructure Reconnaissance (DNS + Certificate Transparency) endpoint
-  app.post('/api/osint/domain-recon', async (req: Request, res: Response) => {
+  app.post('/api/osint/domain-recon', domainReconRateLimit, async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as { domain?: unknown };
     const rawDomain = typeof body.domain === 'string' ? body.domain.trim() : '';
 
@@ -3095,7 +3130,7 @@ export async function startServer() {
   });
 
   // Server-side Document Forensics & PDF Metadata Extraction endpoint
-  app.post('/api/osint/doc-meta', async (req: Request, res: Response) => {
+  app.post('/api/osint/doc-meta', largeJsonParser, async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as {
       url?: unknown;
       fileBase64?: unknown;
@@ -3746,7 +3781,7 @@ export async function startServer() {
   });
 
   // Server-side Target / Suspect Composite Image Generation endpoint (Google Imagen 3 & OpenAI DALL-E 3)
-  app.post('/api/image/generate', async (req: Request, res: Response) => {
+  app.post('/api/image/generate', largeJsonParser, async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as ImageGenerateBody;
     const rawPrompt =
       typeof body.prompt === 'string' ? body.prompt.trim() : '';
@@ -3964,7 +3999,7 @@ export async function startServer() {
   }
 
   // Save a project JSON payload to /data/<project_id>.json
-  app.post('/api/projects/save', async (req: Request, res: Response) => {
+  app.post('/api/projects/save', largeJsonParser, async (req: Request, res: Response) => {
     const rawBody = (req.body ?? {}) as Record<string, unknown>;
     const payload =
       rawBody.project && typeof rawBody.project === 'object'
@@ -4169,6 +4204,19 @@ export async function startServer() {
 
   wss.on('connection', (ws, req) => {
     const peer = req.socket.remoteAddress;
+    const initialLock = pinAttemptTracker.isLockedOut(peer);
+    if (initialLock.locked) {
+      const waitSec = Math.max(1, Math.ceil(initialLock.retryAfterMs / 1000));
+      console.warn(
+        `[ws] rejected locked-out client from ${peer} (${waitSec}s remaining)`,
+      );
+      ws.close(
+        WS_CLOSE_UNAUTHORIZED,
+        `Unauthorized: too many failed PIN attempts. Try again in ${waitSec}s`,
+      );
+      return;
+    }
+
     console.log(`[ws] pending client connected from ${peer} (awaiting PIN auth)`);
 
     const authTimer = setTimeout(() => {
@@ -4184,6 +4232,17 @@ export async function startServer() {
         if (isBinary) {
           console.warn(`[ws] rejected binary pre-auth payload from ${peer}`);
           ws.close(WS_CLOSE_UNAUTHORIZED, 'Unauthorized: PIN authentication required');
+          return;
+        }
+
+        const lockCheck = pinAttemptTracker.isLockedOut(peer);
+        if (lockCheck.locked) {
+          const waitSec = Math.max(1, Math.ceil(lockCheck.retryAfterMs / 1000));
+          console.warn(`[ws] rejected locked-out client from ${peer} (${waitSec}s remaining)`);
+          ws.close(
+            WS_CLOSE_UNAUTHORIZED,
+            `Unauthorized: too many failed PIN attempts. Try again in ${waitSec}s`,
+          );
           return;
         }
 
@@ -4204,11 +4263,26 @@ export async function startServer() {
             : '';
 
         if (!candidatePin || !isValidPinMatch(candidatePin, wsPin)) {
-          console.warn(`[ws] rejected unauthorized client from ${peer} (invalid or missing PIN)`);
+          const outcome = pinAttemptTracker.recordFailure(peer);
+          if (outcome.locked) {
+            const waitSec = Math.max(1, Math.ceil(outcome.retryAfterMs / 1000));
+            console.warn(
+              `[ws] locked out client ${peer} for ${waitSec}s after ${outcome.failures} failed PIN attempts`,
+            );
+            ws.close(
+              WS_CLOSE_UNAUTHORIZED,
+              `Unauthorized: too many failed PIN attempts. Locked out for ${waitSec}s`,
+            );
+            return;
+          }
+          console.warn(
+            `[ws] rejected unauthorized client from ${peer} (invalid or missing PIN, failure ${outcome.failures}/5)`,
+          );
           ws.close(WS_CLOSE_UNAUTHORIZED, 'Unauthorized: invalid or missing PIN');
           return;
         }
 
+        pinAttemptTracker.recordSuccess(peer);
         authenticatedClients.add(ws);
         ws.send(JSON.stringify({ type: 'auth_ok' }));
         console.log(
@@ -4279,6 +4353,23 @@ export async function startServer() {
 
     const pathname = new URL(req.url || '/', 'http://localhost').pathname;
     if (pathname === '/sync') {
+      const originHeader = req.headers.origin;
+      if (
+        !isAllowedWsOrigin(originHeader, {
+          configuredHost: host,
+          lanIps: configuredLanIps,
+          allowedOrigins,
+        })
+      ) {
+        console.warn(
+          `[ws] rejected /sync upgrade with untrusted Origin="${originHeader}" from ${req.socket.remoteAddress}`,
+        );
+        socket.write(
+          'HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nForbidden: untrusted WebSocket Origin\r\n',
+        );
+        socket.destroy();
+        return;
+      }
       wss.handleUpgrade(req, socket, head, (ws) => {
         wss.emit('connection', ws, req);
       });
