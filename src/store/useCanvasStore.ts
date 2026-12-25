@@ -1030,6 +1030,10 @@ interface CanvasState {
   runDocMetaForNode: (
     docMetaNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  runDocMetaUploadForNode: (
+    docMetaNodeId: string,
+    upload: { fileBase64: string; fileName: string },
+  ) => Promise<{ ok: boolean; error?: string }>;
   analyzeDocContextForNode: (
     docMetaNodeId: string,
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -7191,6 +7195,61 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       const result = await runBackendDocMeta({ url: sanitized.url });
       get().updateDocMetaNodeData(docMetaNodeId, {
         urlInput: result.url,
+        lastResult: result,
+        aiAnalysis: null,
+        aiModelUsed: null,
+        metadata: {
+          collectionTime: new Date().toISOString(),
+          ...(result.modDate || result.creationDate
+            ? { sourceTime: (result.modDate || result.creationDate)! }
+            : {}),
+          observation: 'RETRIEVED',
+          confidence: 'MEDIUM',
+          source: result.isScanned
+            ? 'PDF OCR & XMP Parser'
+            : 'PDF Metadata & XMP Parser',
+        },
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Document metadata extraction failed.',
+      };
+    } finally {
+      set((s) => ({
+        extractingDocMetaIds: {
+          ...s.extractingDocMetaIds,
+          [docMetaNodeId]: false,
+        },
+      }));
+    }
+  },
+
+  runDocMetaUploadForNode: async (docMetaNodeId, upload) => {
+    const docNode = get().nodes.find((n) => n.id === docMetaNodeId);
+    if (!docNode || docNode.data.kind !== 'docMeta') {
+      return { ok: false, error: 'DocMetaNode not found.' };
+    }
+
+    set((s) => ({
+      alertMessage: null,
+      extractingDocMetaIds: {
+        ...s.extractingDocMetaIds,
+        [docMetaNodeId]: true,
+      },
+    }));
+
+    try {
+      const result = await runBackendDocMeta({
+        fileBase64: upload.fileBase64,
+        fileName: upload.fileName,
+      });
+      get().updateDocMetaNodeData(docMetaNodeId, {
+        urlInput: '',
         lastResult: result,
         aiAnalysis: null,
         aiModelUsed: null,

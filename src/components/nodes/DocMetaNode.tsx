@@ -1,10 +1,17 @@
-import { useState, type FormEvent } from 'react';
+import {
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+} from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
-import { ExternalLink, FileScan, Loader2, Sparkles } from 'lucide-react';
+import { ExternalLink, FileScan, Loader2, Sparkles, Upload } from 'lucide-react';
 import type { DocMetaNodeData } from '../../types/osint';
 import {
   formatDocDate,
   formatFileSize,
+  MAX_DOC_META_BYTES,
   MAX_DOC_OCR_PREVIEW_CHARS,
 } from '../../utils/docMeta';
 import { HANDLE_IDS } from '../../utils/osintGraph';
@@ -18,6 +25,9 @@ export function DocMetaNode({
 }: NodeProps<DocMetaNodeData>) {
   const updateDocMetaNodeData = useCanvasStore((s) => s.updateDocMetaNodeData);
   const runDocMetaForNode = useCanvasStore((s) => s.runDocMetaForNode);
+  const runDocMetaUploadForNode = useCanvasStore(
+    (s) => s.runDocMetaUploadForNode,
+  );
   const analyzeDocContextForNode = useCanvasStore(
     (s) => s.analyzeDocContextForNode,
   );
@@ -26,6 +36,8 @@ export function DocMetaNode({
     Boolean(s.analyzingDocContextIds[id]),
   );
 
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [extractError, setExtractError] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
 
@@ -45,6 +57,59 @@ export function DocMetaNode({
     ? Object.entries(result.xmpMetadata)
     : [];
   const hasOcrText = Boolean(result?.ocrText && result.ocrText.trim());
+
+  const processUploadedPdf = (file: File) => {
+    if (isExtracting) return;
+    const isPdf =
+      file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    if (!isPdf) {
+      setExtractError('Please select a valid PDF file (.pdf).');
+      return;
+    }
+    if (file.size > MAX_DOC_META_BYTES) {
+      setExtractError('PDF exceeds maximum allowed size of 10 MB.');
+      return;
+    }
+    setExtractError(null);
+    setAiError(null);
+
+    const reader = new FileReader();
+    reader.onload = async () => {
+      if (typeof reader.result !== 'string') {
+        setExtractError('Failed to read the selected PDF file.');
+        return;
+      }
+      const res = await runDocMetaUploadForNode(id, {
+        fileBase64: reader.result,
+        fileName: file.name,
+      });
+      if (!res.ok && res.error) {
+        setExtractError(res.error);
+      }
+    };
+    reader.onerror = () => {
+      setExtractError('Failed to read the selected PDF file.');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      processUploadedPdf(file);
+    }
+    event.target.value = '';
+  };
+
+  const handleDrop = (event: DragEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsDragOver(false);
+    const file = event.dataTransfer.files?.[0];
+    if (file) {
+      processUploadedPdf(file);
+    }
+  };
 
   const handleExtract = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -143,6 +208,44 @@ export function DocMetaNode({
             )}
           </button>
         </form>
+
+        {/* Local PDF upload / drag-and-drop */}
+        <div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf,application/pdf"
+            onChange={handleFileChange}
+            data-testid={`doc-meta-file-input-${id}`}
+            aria-label="Upload local PDF file"
+            className="hidden"
+          />
+          <button
+            type="button"
+            disabled={isExtracting}
+            onClick={() => fileInputRef.current?.click()}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!isExtracting) setIsDragOver(true);
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setIsDragOver(false);
+            }}
+            onDrop={handleDrop}
+            data-testid={`doc-meta-upload-btn-${id}`}
+            className={`nodrag flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed px-3 py-1.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer ${
+              isDragOver
+                ? 'border-gray-400 bg-gray-800 text-gray-100'
+                : 'border-gray-700 bg-gray-950 text-gray-300 hover:border-gray-500 hover:bg-gray-900 hover:text-gray-100'
+            }`}
+          >
+            <Upload className="h-3.5 w-3.5 text-gray-400" />
+            <span>Upload / Drop PDF (max 10 MB)</span>
+          </button>
+        </div>
 
         <IntelProvenanceBadge metadata={data.metadata} />
 
@@ -263,21 +366,31 @@ export function DocMetaNode({
             {/* File summary & original document link */}
             <div className="flex items-center justify-between gap-2 rounded-md border border-gray-800 bg-gray-950 px-2.5 py-1.5 text-[10px] text-gray-400">
               <span className="truncate font-mono">
+                {result.fileName ? `${result.fileName} · ` : ''}
                 {formatFileSize(result.fileSizeBytes)}
                 {result.pageCount !== null
                   ? ` · ${result.pageCount} ${result.pageCount === 1 ? 'page' : 'pages'}`
                   : ''}
               </span>
-              <a
-                href={result.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid={`doc-meta-original-link-${id}`}
-                className="nodrag inline-flex shrink-0 items-center gap-1 font-medium text-gray-200 underline-offset-2 hover:text-white hover:underline"
-              >
-                <span>View Original</span>
-                <ExternalLink className="h-2.5 w-2.5 text-gray-400" />
-              </a>
+              {/^https?:\/\//i.test(result.url) ? (
+                <a
+                  href={result.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid={`doc-meta-original-link-${id}`}
+                  className="nodrag inline-flex shrink-0 items-center gap-1 font-medium text-gray-200 underline-offset-2 hover:text-white hover:underline"
+                >
+                  <span>View Original</span>
+                  <ExternalLink className="h-2.5 w-2.5 text-gray-400" />
+                </a>
+              ) : (
+                <span
+                  data-testid={`doc-meta-local-badge-${id}`}
+                  className="shrink-0 font-mono text-gray-500"
+                >
+                  Local PDF
+                </span>
+              )}
             </div>
           </div>
         )}

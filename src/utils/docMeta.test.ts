@@ -270,6 +270,42 @@ describe('extractPdfMetadataFromBuffer & downloadAndExtractDocMeta', () => {
     assert.equal(res.ocrText, '');
   });
 
+  it('supports local PDF base64 uploads via runBackendDocMeta and extractPdfMetadataFromBuffer', async () => {
+    const localResult = await extractPdfMetadataFromBuffer(samplePdfBuffer, {
+      url: 'local://uploaded.pdf',
+      fileName: 'uploaded.pdf',
+    });
+    assert.equal(localResult.url, 'local://uploaded.pdf');
+    assert.equal(localResult.fileName, 'uploaded.pdf');
+    assert.equal(localResult.author, 'jsmith-admin');
+    assert.equal(localResult.pageCount, 1);
+
+    let capturedPath = '';
+    let capturedBody = '';
+    const uploadDataUrl = `data:application/pdf;base64,${samplePdfBuffer.toString('base64')}`;
+    const res = await runBackendDocMeta({
+      fileBase64: uploadDataUrl,
+      fileName: 'uploaded.pdf',
+      fetchImpl: async (input, init) => {
+        capturedPath = String(input);
+        capturedBody = String(init?.body ?? '');
+        return new Response(JSON.stringify(localResult), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+
+    assert.equal(capturedPath, '/api/osint/doc-meta');
+    assert.deepEqual(JSON.parse(capturedBody), {
+      fileBase64: uploadDataUrl,
+      fileName: 'uploaded.pdf',
+    });
+    assert.equal(res.url, 'local://uploaded.pdf');
+    assert.equal(res.fileName, 'uploaded.pdf');
+    assert.equal(res.author, 'jsmith-admin');
+  });
+
   it('triggers pdfjs-dist page render + OCR fallback when pdf-parse returns empty text and empty metadata, and extracts XMP blocks via exifreader', async () => {
     const xmpPacket =
       '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:pdf="http://ns.adobe.com/pdf/1.3/" xmlns:dc="http://purl.org/dc/elements/1.1/"><xmp:CreatorTool>Canon ScanGear MF 4.2</xmp:CreatorTool><pdf:Producer>Adobe Acrobat Scan 24.0</pdf:Producer><dc:creator><rdf:Seq><rdf:li>operator_dhaka_03</rdf:li></rdf:Seq></dc:creator></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>';

@@ -149,7 +149,10 @@ import {
   MAX_DOC_META_BYTES,
   sanitizeDocMetaUrl,
 } from './src/utils/docMeta';
-import { downloadAndExtractDocMeta } from './src/utils/docMetaParser';
+import {
+  downloadAndExtractDocMeta,
+  extractPdfMetadataFromBuffer,
+} from './src/utils/docMetaParser';
 import {
   sanitizeTraceUrl,
   traceUrlRedirects,
@@ -3093,21 +3096,73 @@ export async function startServer() {
 
   // Server-side Document Forensics & PDF Metadata Extraction endpoint
   app.post('/api/osint/doc-meta', async (req: Request, res: Response) => {
-    const body = (req.body ?? {}) as { url?: unknown };
-    const sanitized = sanitizeDocMetaUrl(body.url);
-    if (!sanitized.valid) {
-      res.status(400).json({
-        error: sanitized.error,
-        code: 'INVALID_URL',
-      });
-      return;
-    }
-
-    console.log(
-      `[api] POST /api/osint/doc-meta received (url=${sanitized.url.slice(0, 140)})`,
-    );
+    const body = (req.body ?? {}) as {
+      url?: unknown;
+      fileBase64?: unknown;
+      fileName?: unknown;
+    };
 
     try {
+      const rawFileBase64 =
+        typeof body.fileBase64 === 'string' ? body.fileBase64.trim() : '';
+
+      if (rawFileBase64) {
+        const dataUrlMatch = /^data:[^;]+;base64,(.+)$/s.exec(rawFileBase64);
+        const b64Payload = (dataUrlMatch ? dataUrlMatch[1] : rawFileBase64).replace(
+          /\s+/g,
+          '',
+        );
+        const pdfBuffer = Buffer.from(b64Payload, 'base64');
+
+        if (pdfBuffer.byteLength === 0) {
+          res.status(400).json({
+            error: 'Uploaded PDF payload is empty.',
+            code: 'EMPTY_DOCUMENT',
+          });
+          return;
+        }
+        if (pdfBuffer.byteLength > MAX_DOC_META_BYTES) {
+          res.status(413).json({
+            error: `Document exceeds maximum allowed size of ${Math.round(MAX_DOC_META_BYTES / (1024 * 1024))} MB.`,
+            code: 'FILE_TOO_LARGE',
+          });
+          return;
+        }
+
+        const safeFileName =
+          typeof body.fileName === 'string' && body.fileName.trim()
+            ? path.basename(body.fileName.trim())
+            : 'uploaded.pdf';
+
+        console.log(
+          `[api] POST /api/osint/doc-meta received (upload fileName=${safeFileName}, bytes=${pdfBuffer.byteLength})`,
+        );
+
+        const metadata = await extractPdfMetadataFromBuffer(pdfBuffer, {
+          url: `local://${encodeURIComponent(safeFileName)}`,
+          fileName: safeFileName,
+          maxBytes: MAX_DOC_META_BYTES,
+        });
+        console.log(
+          `[api] POST /api/osint/doc-meta succeeded (upload bytes=${metadata.fileSizeBytes}, pages=${metadata.pageCount ?? 'n/a'}, author=${metadata.author ?? 'n/a'}, isScanned=${metadata.isScanned}, ocrChars=${metadata.ocrText.length}, xmpTags=${Object.keys(metadata.xmpMetadata ?? {}).length})`,
+        );
+        res.json(metadata);
+        return;
+      }
+
+      const sanitized = sanitizeDocMetaUrl(body.url);
+      if (!sanitized.valid) {
+        res.status(400).json({
+          error: sanitized.error,
+          code: 'INVALID_URL',
+        });
+        return;
+      }
+
+      console.log(
+        `[api] POST /api/osint/doc-meta received (url=${sanitized.url.slice(0, 140)})`,
+      );
+
       const metadata = await downloadAndExtractDocMeta({
         url: sanitized.url,
         maxBytes: MAX_DOC_META_BYTES,

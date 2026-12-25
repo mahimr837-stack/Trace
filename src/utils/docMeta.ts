@@ -376,19 +376,31 @@ export function buildDocOpsecPrompt(result: DocMetaResult): string {
  * Frontend client helper calling `POST /api/osint/doc-meta`.
  */
 export async function runBackendDocMeta(params: {
-  url: string;
+  url?: string;
+  fileBase64?: string;
+  fileName?: string;
   fetchImpl?: typeof fetch;
 }): Promise<DocMetaResult> {
-  const sanitized = sanitizeDocMetaUrl(params.url);
-  if (!sanitized.valid) {
-    throw new Error(sanitized.error);
+  const fetchFn = params.fetchImpl ?? fetch;
+  let bodyPayload: Record<string, string>;
+
+  if (typeof params.fileBase64 === 'string' && params.fileBase64.trim()) {
+    bodyPayload = {
+      fileBase64: params.fileBase64.trim(),
+      ...(params.fileName?.trim() ? { fileName: params.fileName.trim() } : {}),
+    };
+  } else {
+    const sanitized = sanitizeDocMetaUrl(params.url);
+    if (!sanitized.valid) {
+      throw new Error(sanitized.error);
+    }
+    bodyPayload = { url: sanitized.url };
   }
 
-  const fetchFn = params.fetchImpl ?? fetch;
   const response = await fetchFn(DOC_META_ENDPOINT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ url: sanitized.url }),
+    body: JSON.stringify(bodyPayload),
   });
 
   const payload = (await response.json().catch(() => null)) as
