@@ -49,9 +49,13 @@ function mapSrgbIntent(code: number): string {
   }
 }
 
+const PNG_MAX_INFLATE_BYTES = 256 * 1024;
+
 function safeInflateUtf8(compressed: Buffer): string | null {
   try {
-    return inflateSync(compressed).toString('utf8');
+    return inflateSync(compressed, {
+      maxOutputLength: PNG_MAX_INFLATE_BYTES,
+    }).toString('utf8');
   } catch {
     return null;
   }

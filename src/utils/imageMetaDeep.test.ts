@@ -458,6 +458,34 @@ describe('pngStructure — tEXt, zTXt, pHYs, tIME', () => {
     assert.equal(findField(deep.fields, 'tIME'), '2026-12-25 10:30:45');
     assert.ok(findField(deep.fields, 'TextChunks')?.includes('Author=TraceAnalyst'));
   });
+
+  it('caps zTXt inflateSync output at 256 KB and skips oversized decompression bombs safely', () => {
+    const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(1, 0);
+    ihdr.writeUInt32BE(1, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 2;
+
+    // 512 KB of repeated bytes compresses to ~1 KB, exceeding the 256 KB inflate cap
+    const bombCompressed = deflateSync(Buffer.alloc(512 * 1024, 0x41));
+    const bombZtxt = Buffer.concat([
+      Buffer.from('Bomb', 'ascii'),
+      Buffer.from([0x00, 0x00]),
+      bombCompressed,
+    ]);
+
+    const pngBomb = Buffer.concat([
+      sig,
+      makePngChunk('IHDR', ihdr),
+      makePngChunk('zTXt', bombZtxt),
+      makePngChunk('IEND', Buffer.alloc(0)),
+    ]);
+
+    const parsed = parsePngStructure(pngBomb);
+    assert.ok(parsed);
+    assert.equal(parsed.structure.textChunks.length, 0);
+  });
 });
 
 describe('webpStructure — VP8X flags & chunks', () => {

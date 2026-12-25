@@ -11,6 +11,8 @@ import {
   sanitizeDocMetaUrl,
   type DocMetaResult,
 } from './docMeta';
+import { safeFetch, SafeFetchError } from './safeFetch';
+import type { DnsLookupAllFn } from './webRecon';
 
 export type PdfFirstPageImageRenderer = (
   pdfBytes: Uint8Array,
@@ -458,6 +460,7 @@ export async function downloadAndExtractDocMeta(params: {
   maxBytes?: number;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
+  dnsLookup?: DnsLookupAllFn;
   pageRenderer?: PdfFirstPageImageRenderer;
   ocrRunner?: PdfPageOcrRunner;
 }): Promise<DocMetaResult> {
@@ -466,22 +469,21 @@ export async function downloadAndExtractDocMeta(params: {
     throw new DocMetaError(sanitized.error, 400, 'INVALID_URL');
   }
 
-  const fetchFn = params.fetchImpl ?? fetch;
   const maxBytes = params.maxBytes ?? MAX_DOC_META_BYTES;
   const timeoutMs = params.timeoutMs ?? 15_000;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
   try {
-    const response = await fetchFn(sanitized.url, {
+    const response = await safeFetch(sanitized.url, {
       method: 'GET',
       headers: {
         'User-Agent': DOC_META_USER_AGENT,
         Accept: 'application/pdf,application/octet-stream;q=0.9,*/*;q=0.8',
       },
-      redirect: 'follow',
-      signal: controller.signal,
+      timeoutMs,
+      maxBytes,
+      label: 'Document Download',
+      fetchImpl: params.fetchImpl,
+      dnsLookup: params.dnsLookup,
     });
 
     if (response.status === 404) {
@@ -501,19 +503,14 @@ export async function downloadAndExtractDocMeta(params: {
     }
 
     const finalUrl = response.url || sanitized.url;
-    const finalCheck = sanitizeDocMetaUrl(finalUrl);
-    if (!finalCheck.valid) {
-      throw new DocMetaError(finalCheck.error, 400, 'BLOCKED_REDIRECT');
-    }
-
-    const buffer = await readResponseWithSizeLimit(response, maxBytes);
+    const buffer = Buffer.from(await response.arrayBuffer());
     const fileName =
       extractFileNameFromContentDisposition(
         response.headers.get('content-disposition'),
-      ) ?? extractFileNameFromUrl(finalCheck.url);
+      ) ?? extractFileNameFromUrl(finalUrl);
 
     return await extractPdfMetadataFromBuffer(buffer, {
-      url: finalCheck.url,
+      url: finalUrl,
       fileName,
       maxBytes,
       pageRenderer: params.pageRenderer,
@@ -522,6 +519,26 @@ export async function downloadAndExtractDocMeta(params: {
   } catch (error) {
     if (error instanceof DocMetaError) {
       throw error;
+    }
+    if (error instanceof SafeFetchError) {
+      if (error.code === 'RESPONSE_TOO_LARGE') {
+        throw new DocMetaError(
+          `Document exceeds maximum allowed size of ${Math.round(maxBytes / (1024 * 1024))} MB.`,
+          413,
+          'FILE_TOO_LARGE',
+        );
+      }
+      if (error.code === 'UPSTREAM_TIMEOUT') {
+        throw new DocMetaError(
+          `Document download timed out after ${timeoutMs}ms.`,
+          504,
+          'UPSTREAM_TIMEOUT',
+        );
+      }
+      if (error.code === 'SSRF_BLOCKED' || error.code === 'INVALID_URL') {
+        throw new DocMetaError(error.message, 400, 'BLOCKED_REDIRECT');
+      }
+      throw new DocMetaError(error.message, error.status, error.code);
     }
     if (error instanceof Error && error.name === 'AbortError') {
       throw new DocMetaError(
@@ -537,7 +554,5 @@ export async function downloadAndExtractDocMeta(params: {
       502,
       'UPSTREAM_FETCH_FAILED',
     );
-  } finally {
-    clearTimeout(timer);
   }
 }

@@ -9,6 +9,8 @@ import {
   sanitizeFaviconDomain,
   type FaviconHashResult,
 } from './faviconHash';
+import { safeFetch, SafeFetchError } from './safeFetch';
+import type { DnsLookupAllFn } from './webRecon';
 
 /**
  * Formats raw favicon bytes into RFC 2045 base64 (76-character lines separated
@@ -44,62 +46,55 @@ export function computeFaviconMd5(bytes: Uint8Array | Buffer): string {
   return crypto.createHash('md5').update(bytes).digest('hex');
 }
 
-async function fetchWithTimeout(
-  fetchFn: typeof fetch,
-  url: string,
-  headers: Record<string, string>,
-  timeoutMs: number,
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetchFn(url, {
-      method: 'GET',
-      headers,
-      redirect: 'follow',
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function downloadFaviconCandidate(params: {
   url: string;
   timeoutMs: number;
   maxBytes: number;
-  fetchFn: typeof fetch;
+  fetchImpl?: typeof fetch;
+  dnsLookup?: DnsLookupAllFn;
 }): Promise<{
   finalUrl: string;
   bytes: Buffer;
   contentType: string | null;
 } | null> {
-  const response = await fetchWithTimeout(
-    params.fetchFn,
-    params.url,
-    {
-      'User-Agent': FAVICON_USER_AGENT,
-      Accept: 'image/avif,image/webp,image/apng,image/x-icon,image/*,*/*;q=0.8',
-    },
-    params.timeoutMs,
-  );
+  let response: Response;
+  try {
+    response = await safeFetch(params.url, {
+      method: 'GET',
+      headers: {
+        'User-Agent': FAVICON_USER_AGENT,
+        Accept: 'image/avif,image/webp,image/apng,image/x-icon,image/*,*/*;q=0.8',
+      },
+      timeoutMs: params.timeoutMs,
+      maxBytes: params.maxBytes,
+      label: 'Favicon Fetch',
+      fetchImpl: params.fetchImpl,
+      dnsLookup: params.dnsLookup,
+    });
+  } catch (err) {
+    if (err instanceof SafeFetchError) {
+      if (err.code === 'RESPONSE_TOO_LARGE') {
+        throw new FaviconHashError(
+          'Favicon file exceeds maximum allowed size (5 MB).',
+          413,
+          'FAVICON_TOO_LARGE',
+        );
+      }
+      if (err.code === 'UPSTREAM_TIMEOUT') {
+        const abortErr = new Error(err.message);
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+      if (err.code === 'SSRF_BLOCKED' || err.code === 'INVALID_URL') {
+        return null;
+      }
+    }
+    throw err;
+  }
 
   if (!response.ok) {
     if (response.body) void response.body.cancel().catch(() => {});
     return null;
-  }
-
-  const contentLength = response.headers.get('content-length');
-  if (contentLength) {
-    const declared = Number.parseInt(contentLength, 10);
-    if (Number.isFinite(declared) && declared > params.maxBytes) {
-      if (response.body) void response.body.cancel().catch(() => {});
-      throw new FaviconHashError(
-        'Favicon file exceeds maximum allowed size (5 MB).',
-        413,
-        'FAVICON_TOO_LARGE',
-      );
-    }
   }
 
   const arr = await response.arrayBuffer();
@@ -133,13 +128,13 @@ export async function fetchAndHashFavicon(params: {
   timeoutMs?: number;
   maxBytes?: number;
   fetchImpl?: typeof fetch;
+  dnsLookup?: DnsLookupAllFn;
 }): Promise<FaviconHashResult> {
   const sanitized = sanitizeFaviconDomain(params.domain);
   if (!sanitized.valid) {
     throw new FaviconHashError(sanitized.error, 400, 'INVALID_DOMAIN');
   }
 
-  const fetchFn = params.fetchImpl ?? fetch;
   const timeoutMs = params.timeoutMs ?? 10_000;
   const maxBytes = params.maxBytes ?? MAX_FAVICON_BYTES;
   const pageUrl = `https://${sanitized.domain}/`;
@@ -149,15 +144,18 @@ export async function fetchAndHashFavicon(params: {
   let timedOut = false;
 
   try {
-    const htmlRes = await fetchWithTimeout(
-      fetchFn,
-      pageUrl,
-      {
+    const htmlRes = await safeFetch(pageUrl, {
+      method: 'GET',
+      headers: {
         'User-Agent': FAVICON_USER_AGENT,
         Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
       },
       timeoutMs,
-    );
+      maxBytes: 512 * 1024,
+      label: 'Favicon Page Discovery',
+      fetchImpl: params.fetchImpl,
+      dnsLookup: params.dnsLookup,
+    });
     if (htmlRes.ok) {
       const html = await htmlRes.text();
       discoveredUrl = extractFaviconUrlFromHtml(
@@ -168,7 +166,10 @@ export async function fetchAndHashFavicon(params: {
       void htmlRes.body.cancel().catch(() => {});
     }
   } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
+    if (
+      (err instanceof SafeFetchError && err.code === 'UPSTREAM_TIMEOUT') ||
+      (err instanceof Error && err.name === 'AbortError')
+    ) {
       timedOut = true;
     }
   }
@@ -191,7 +192,8 @@ export async function fetchAndHashFavicon(params: {
         url: candidateUrl,
         timeoutMs,
         maxBytes,
-        fetchFn,
+        fetchImpl: params.fetchImpl,
+        dnsLookup: params.dnsLookup,
       });
       if (downloaded) break;
     } catch (err) {

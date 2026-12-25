@@ -409,3 +409,117 @@ export function securityHeadersMiddleware(
   res.setHeader('Referrer-Policy', 'no-referrer');
   next();
 }
+
+export const API_KEY_REQUIRED_FOR_CUSTOM_BASE_URL_ERROR =
+  'API_KEY_REQUIRED_FOR_CUSTOM_BASE_URL';
+
+/**
+ * Returns true when a baseUrl points to a loopback address (localhost, 127.0.0.1, ::1, 0.0.0.0).
+ * Server-side env keys MUST NEVER be attached to loopback baseUrls (e.g. local Ollama).
+ */
+export function isLoopbackBaseUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = normalizeClientIp(parsed.hostname);
+    return (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host === '0.0.0.0'
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Checks whether a supplied `baseUrl` matches the known official default host for a provider
+ * (or the specific provider corresponding to an env var).
+ * - OpenAI: `api.openai.com`
+ * - Anthropic: `api.anthropic.com`
+ * - Gemini: `generativelanguage.googleapis.com`
+ * - OpenRouter: `openrouter.ai`
+ * - Modal: `*.modal.run`
+ */
+export function isKnownDefaultProviderBaseUrl(
+  rawUrl?: string | null,
+  envVarOrProvider?: string,
+): boolean {
+  if (!rawUrl || !rawUrl.trim()) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  const key = (envVarOrProvider ?? '').trim().toUpperCase();
+
+  if (key === 'OPENAI_API_KEY' || key === 'OPENAI') {
+    return host === 'api.openai.com';
+  }
+  if (key === 'ANTHROPIC_API_KEY' || key === 'ANTHROPIC') {
+    return host === 'api.anthropic.com';
+  }
+  if (key === 'GEMINI_API_KEY' || key === 'GOOGLE' || key === 'GEMINI') {
+    return host === 'generativelanguage.googleapis.com';
+  }
+  if (key === 'OPENROUTER_API_KEY' || key === 'OPENROUTER') {
+    return host === 'openrouter.ai';
+  }
+  if (key === 'MODAL_API_KEY' || key === 'MODAL') {
+    return host.endsWith('.modal.run') && host.length > '.modal.run'.length;
+  }
+
+  return (
+    host === 'api.openai.com' ||
+    host === 'api.anthropic.com' ||
+    host === 'generativelanguage.googleapis.com' ||
+    host === 'openrouter.ai' ||
+    (host.endsWith('.modal.run') && host.length > '.modal.run'.length)
+  );
+}
+
+/**
+ * Determines whether server-side `.env` API key fallback is permitted for the given `baseUrl`
+ * and target env var. Only allowed when `baseUrl` is absent or matches the official default host
+ * for that env var, and NEVER for loopback or arbitrary custom URLs.
+ */
+export function canFallbackToServerEnvKey(
+  envVarName: string,
+  baseUrl?: string | null,
+): boolean {
+  const cleanBaseUrl = typeof baseUrl === 'string' ? baseUrl.trim() : '';
+  if (!cleanBaseUrl) {
+    return true;
+  }
+  if (isLoopbackBaseUrl(cleanBaseUrl)) {
+    return false;
+  }
+  return isKnownDefaultProviderBaseUrl(cleanBaseUrl, envVarName);
+}
+
+/**
+ * Returns true if the request supplied a custom non-default, non-loopback `baseUrl`
+ * without a caller-provided API key (which must be rejected with HTTP 400
+ * `API_KEY_REQUIRED_FOR_CUSTOM_BASE_URL`).
+ */
+export function requiresCallerKeyForCustomBaseUrl(params: {
+  baseUrl?: string | null;
+  providerOrEnvVar?: string;
+  requestApiKey?: string;
+}): boolean {
+  const cleanBaseUrl =
+    typeof params.baseUrl === 'string' ? params.baseUrl.trim() : '';
+  if (!cleanBaseUrl) return false;
+  if (isLoopbackBaseUrl(cleanBaseUrl)) return false;
+  if (isKnownDefaultProviderBaseUrl(cleanBaseUrl, params.providerOrEnvVar)) {
+    return false;
+  }
+  return !params.requestApiKey || !params.requestApiKey.trim();
+}
+

@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { JSDOM } from 'jsdom';
+
+// Provide a real DOM window so DOMPurify executes authoritatively in Node unit tests.
+const testDom = new JSDOM('');
+if (typeof (globalThis as { window?: unknown }).window === 'undefined') {
+  (globalThis as { window?: unknown }).window = testDom.window;
+}
+
 import {
   buildPdfFilename,
   buildPrintableReportHtml,
@@ -47,6 +55,31 @@ describe('pdfExport formatting & Markdown conversion', () => {
       sanitizeReportHtml('<iframe src="https://evil.test"></iframe><p>Safe</p>'),
       '<p>Safe</p>',
     );
+  });
+
+  it('neutralizes regex-bypass DOM XSS vectors via DOMPurify', () => {
+    const nasty = [
+      '<img/src="x" onerror="alert(1)">',
+      '<svg onload="alert(2)"><animate onbegin="alert(3)"></animate></svg>',
+      '<form action="https://evil.test"><input name="k"><button formaction="javascript:alert(4)">go</button></form>',
+      '<style>body{display:none}</style>',
+      '<p style="color:red" onclick="evil()">Keep text</p>',
+      '<img src="https://example.com/a.png" srcset="https://evil.test/b.png 2x">',
+    ].join('');
+
+    const cleaned = sanitizeReportHtml(nasty);
+    assert.equal(cleaned.toLowerCase().includes('onerror'), false);
+    assert.equal(cleaned.toLowerCase().includes('onload'), false);
+    assert.equal(cleaned.toLowerCase().includes('onbegin'), false);
+    assert.equal(cleaned.toLowerCase().includes('onclick'), false);
+    assert.equal(cleaned.toLowerCase().includes('formaction'), false);
+    assert.equal(cleaned.toLowerCase().includes('javascript:'), false);
+    assert.equal(cleaned.toLowerCase().includes('<svg'), false);
+    assert.equal(cleaned.toLowerCase().includes('<form'), false);
+    assert.equal(cleaned.toLowerCase().includes('<style'), false);
+    assert.equal(cleaned.toLowerCase().includes('style='), false);
+    assert.equal(cleaned.toLowerCase().includes('srcset='), false);
+    assert.ok(cleaned.includes('Keep text'));
   });
 
   it('calculates single-page and multi-page A4 canvas slice dimensions accurately', () => {

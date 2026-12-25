@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import net from 'node:net';
 import jpegPkg from 'jpeg-js';
 import pngPkg from 'pngjs';
+import { safeFetch, SafeFetchError } from './safeFetch';
 import type { ExtractedSiteProfile } from './sherlockExtractors';
+import type { DnsLookupAllFn } from './webRecon';
 
 export const AVATAR_MAX_BYTES = 512 * 1024; // 512 KB cap
 export const AVATAR_TIMEOUT_MS = 5_000;
@@ -347,13 +348,13 @@ export async function fetchAndHashAvatar(params: {
   timeoutMs?: number;
   maxBytes?: number;
   fetchImpl?: typeof fetch;
+  dnsLookup?: DnsLookupAllFn;
 }): Promise<
   | { ok: true; avatar: HashedSiteAvatar }
   | { ok: false; failure: AvatarFetchFailure }
 > {
   const timeoutMs = params.timeoutMs ?? AVATAR_TIMEOUT_MS;
   const maxBytes = params.maxBytes ?? AVATAR_MAX_BYTES;
-  const fetchImpl = params.fetchImpl ?? fetch;
 
   let parsed: URL;
   try {
@@ -380,34 +381,19 @@ export async function fetchAndHashAvatar(params: {
     };
   }
 
-  if (isPrivateOrUnsafeHost(parsed.hostname)) {
-    return {
-      ok: false,
-      failure: {
-        site: params.site,
-        avatarUrl: params.avatarUrl,
-        reason: 'blocked_private_host',
-      },
-    };
-  }
-
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
-
   try {
-    const res = await fetchImpl(params.avatarUrl, {
+    const res = await safeFetch(params.avatarUrl, {
       method: 'GET',
       headers: {
         'User-Agent': AVATAR_BROWSER_UA,
         // Request PNG/JPEG ahead of WebP so CDNs deliver pure-JS decodable formats
         Accept: 'image/png,image/jpeg,image/*;q=0.5',
       },
-      redirect: 'follow',
-      signal: controller.signal,
+      timeoutMs,
+      maxBytes,
+      label: `Avatar Fetch (${params.site})`,
+      fetchImpl: params.fetchImpl,
+      dnsLookup: params.dnsLookup,
     });
 
     if (!res.ok) {
@@ -426,19 +412,8 @@ export async function fetchAndHashAvatar(params: {
       };
     }
 
-    const readResult = await readResponseWithByteCap(res, maxBytes);
-    if (!readResult.ok) {
-      return {
-        ok: false,
-        failure: {
-          site: params.site,
-          avatarUrl: params.avatarUrl,
-          reason: readResult.reason,
-        },
-      };
-    }
-
-    if (readResult.buffer.length === 0) {
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length === 0) {
       return {
         ok: false,
         failure: {
@@ -449,7 +424,7 @@ export async function fetchAndHashAvatar(params: {
       };
     }
 
-    const hashed = hashAvatarBuffer(readResult.buffer, params.site);
+    const hashed = hashAvatarBuffer(buffer, params.site);
     if (hashed.format === 'unknown') {
       return {
         ok: false,
@@ -473,8 +448,22 @@ export async function fetchAndHashAvatar(params: {
       },
     };
   } catch (error) {
-    const isAbort =
-      timedOut || (error instanceof Error && error.name === 'AbortError');
+    if (error instanceof SafeFetchError) {
+      let reason = 'network_error';
+      if (error.code === 'SSRF_BLOCKED') reason = 'blocked_private_host';
+      else if (error.code === 'INVALID_URL') reason = 'invalid_url';
+      else if (error.code === 'RESPONSE_TOO_LARGE') reason = 'exceeds_512kb_cap';
+      else if (error.code === 'UPSTREAM_TIMEOUT') reason = 'timeout';
+      return {
+        ok: false,
+        failure: {
+          site: params.site,
+          avatarUrl: params.avatarUrl,
+          reason,
+        },
+      };
+    }
+    const isAbort = error instanceof Error && error.name === 'AbortError';
     return {
       ok: false,
       failure: {
@@ -483,8 +472,6 @@ export async function fetchAndHashAvatar(params: {
         reason: isAbort ? 'timeout' : 'network_error',
       },
     };
-  } finally {
-    clearTimeout(timer);
   }
 }
 

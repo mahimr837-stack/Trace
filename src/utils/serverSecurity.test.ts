@@ -2,15 +2,18 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Request, Response } from 'express';
 import {
+  canFallbackToServerEnvKey,
   createIpRateLimitMiddleware,
   createNonLoopbackPinMiddleware,
   IpRateLimiter,
   isAllowedWsOrigin,
+  isKnownDefaultProviderBaseUrl,
   isLoopbackAddress,
   isValidPinMatch,
   LARGE_BODY_ROUTES,
   normalizeClientIp,
   PinAttemptTracker,
+  requiresCallerKeyForCustomBaseUrl,
   securityHeadersMiddleware,
 } from './serverSecurity';
 
@@ -263,5 +266,61 @@ describe('serverSecurity helpers', () => {
     ]) {
       assert.equal(LARGE_BODY_ROUTES.has(route), true);
     }
+  });
+
+  it('prevents server env API key fallback for custom and loopback baseUrls', () => {
+    // Official default hosts match only their own env var
+    assert.equal(isKnownDefaultProviderBaseUrl('https://api.openai.com/v1', 'OPENAI_API_KEY'), true);
+    assert.equal(isKnownDefaultProviderBaseUrl('https://api.anthropic.com/v1', 'ANTHROPIC_API_KEY'), true);
+    assert.equal(isKnownDefaultProviderBaseUrl('https://generativelanguage.googleapis.com/v1beta', 'GEMINI_API_KEY'), true);
+    assert.equal(isKnownDefaultProviderBaseUrl('https://openrouter.ai/api/v1', 'OPENROUTER_API_KEY'), true);
+    assert.equal(isKnownDefaultProviderBaseUrl('https://alice--vllm.modal.run/v1', 'MODAL_API_KEY'), true);
+
+    // Cross-provider or spoofed domains rejected
+    assert.equal(isKnownDefaultProviderBaseUrl('https://api.anthropic.com/v1', 'OPENAI_API_KEY'), false);
+    assert.equal(isKnownDefaultProviderBaseUrl('https://evilmodal.run/v1', 'MODAL_API_KEY'), false);
+    assert.equal(isKnownDefaultProviderBaseUrl('https://attacker.example.com/v1', 'OPENAI_API_KEY'), false);
+
+    // Env fallback rules
+    assert.equal(canFallbackToServerEnvKey('OPENAI_API_KEY', undefined), true);
+    assert.equal(canFallbackToServerEnvKey('OPENAI_API_KEY', 'https://api.openai.com/v1'), true);
+    assert.equal(canFallbackToServerEnvKey('OPENAI_API_KEY', 'http://localhost:11434/v1'), false);
+    assert.equal(canFallbackToServerEnvKey('OPENAI_API_KEY', 'http://127.0.0.1:11434/v1'), false);
+    assert.equal(canFallbackToServerEnvKey('OPENAI_API_KEY', 'https://attacker.example.com/v1'), false);
+    assert.equal(canFallbackToServerEnvKey('MODAL_API_KEY', 'https://attacker.example.com/v1'), false);
+
+    // Caller key enforcement for custom non-default, non-loopback baseUrls
+    assert.equal(
+      requiresCallerKeyForCustomBaseUrl({
+        baseUrl: 'https://attacker.example.com/v1',
+        providerOrEnvVar: 'OPENAI_API_KEY',
+        requestApiKey: '',
+      }),
+      true,
+    );
+    assert.equal(
+      requiresCallerKeyForCustomBaseUrl({
+        baseUrl: 'https://attacker.example.com/v1',
+        providerOrEnvVar: 'OPENAI_API_KEY',
+        requestApiKey: 'sk-caller-own-key',
+      }),
+      false,
+    );
+    assert.equal(
+      requiresCallerKeyForCustomBaseUrl({
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        providerOrEnvVar: 'OPENAI_API_KEY',
+        requestApiKey: '',
+      }),
+      false,
+    );
+    assert.equal(
+      requiresCallerKeyForCustomBaseUrl({
+        baseUrl: 'https://api.openai.com/v1',
+        providerOrEnvVar: 'OPENAI_API_KEY',
+        requestApiKey: '',
+      }),
+      false,
+    );
   });
 });

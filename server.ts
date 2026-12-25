@@ -167,6 +167,8 @@ import {
   sanitizePasteQuery,
 } from './src/utils/pasteIntel';
 import {
+  API_KEY_REQUIRED_FOR_CUSTOM_BASE_URL_ERROR,
+  canFallbackToServerEnvKey,
   createIpRateLimitMiddleware,
   createNonLoopbackPinMiddleware,
   DEFAULT_JSON_BODY_LIMIT,
@@ -174,13 +176,16 @@ import {
   DEFAULT_RATE_LIMIT_WINDOW_MS,
   getLocalLanAddresses,
   isAllowedWsOrigin,
+  isKnownDefaultProviderBaseUrl,
   isLoopbackAddress,
   isValidPinMatch,
   LARGE_BODY_ROUTES,
   LARGE_JSON_BODY_LIMIT,
   PinAttemptTracker,
+  requiresCallerKeyForCustomBaseUrl,
   securityHeadersMiddleware,
 } from './src/utils/serverSecurity';
+import { safeFetch, SafeFetchError } from './src/utils/safeFetch';
 import {
   FaviconHashError,
   sanitizeFaviconDomain,
@@ -531,10 +536,14 @@ function extractRequestApiKey(
 function resolveEffectiveApiKey(
   clientApiKey: string | undefined,
   envVarName: string,
+  baseUrl?: string,
 ): string {
   const fromClient = sanitizeClientApiKey(clientApiKey);
   if (fromClient) {
     return fromClient;
+  }
+  if (!canFallbackToServerEnvKey(envVarName, baseUrl)) {
+    return '';
   }
   return readServerEnvKey(envVarName);
 }
@@ -577,9 +586,12 @@ function resolveApiKeyFromHeaderOrEnv(
 function getKeySourceLabel(
   requestApiKey: string | undefined,
   envVarName: string,
+  baseUrl?: string,
 ): 'request' | 'env' | 'none' {
   if (sanitizeClientApiKey(requestApiKey)) return 'request';
-  if (readServerEnvKey(envVarName)) return 'env';
+  if (canFallbackToServerEnvKey(envVarName, baseUrl) && readServerEnvKey(envVarName)) {
+    return 'env';
+  }
   return 'none';
 }
 
@@ -1043,7 +1055,7 @@ async function executeProviderGeneration(params: {
     const resolvedModalModel =
       model.trim() || getProviderMeta('modal').defaultModel;
     const optionalBearerKey =
-      resolveEffectiveApiKey(apiKey, 'MODAL_API_KEY') || '';
+      resolveEffectiveApiKey(apiKey, 'MODAL_API_KEY', cleanBaseUrl) || '';
     const spec = buildOpenAiCompatibleRequest({
       provider: 'modal',
       apiKey: optionalBearerKey,
@@ -1087,9 +1099,13 @@ async function executeProviderGeneration(params: {
     const resolvedType: CustomProviderType =
       providerType === 'anthropic' ? 'anthropic' : 'openai';
     const fallbackEnvVar =
-      resolvedType === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY';
+      resolvedType === 'anthropic'
+        ? 'ANTHROPIC_API_KEY'
+        : isKnownDefaultProviderBaseUrl(cleanBaseUrl, 'OPENROUTER_API_KEY')
+          ? 'OPENROUTER_API_KEY'
+          : 'OPENAI_API_KEY';
     const effectiveCustomKey =
-      resolveEffectiveApiKey(apiKey, fallbackEnvVar) || '';
+      resolveEffectiveApiKey(apiKey, fallbackEnvVar, cleanBaseUrl) || '';
 
     if (!effectiveCustomKey && !isLocalLoopbackUrl(cleanBaseUrl)) {
       throw new MissingApiKeyError('Custom Provider', fallbackEnvVar);
@@ -1363,9 +1379,9 @@ export async function startServer() {
     }
 
     const modelsUrl = resolveModelsEndpointUrl(rawBaseUrl, providerType);
-    const keyPrefix = requestApiKey ? `${requestApiKey.slice(0, 4)}...` : 'NONE';
+    const keySource = requestApiKey ? 'request' : 'none';
     console.log(
-      `[api] POST /api/providers/models received (providerType=${providerType}, url=${modelsUrl}, keyPrefix=${keyPrefix})`,
+      `[api] POST /api/providers/models received (providerType=${providerType}, url=${modelsUrl}, keySource=${keySource})`,
     );
 
     const headers: Record<string, string> = {
@@ -1381,17 +1397,15 @@ export async function startServer() {
     }
 
     try {
-      let upstreamRes = await fetchWithTimeout(
-        modelsUrl,
-        {
-          method: 'GET',
-          headers,
-        },
-        20_000,
-        'Provider Models',
-      );
+      let upstreamRes = await safeFetch(modelsUrl, {
+        method: 'GET',
+        headers,
+        timeoutMs: 20_000,
+        maxBytes: 5 * 1024 * 1024,
+        label: 'Provider Models',
+      });
 
-      // Convenience fallback for local servers like Ollama when user enters `http://localhost:11434` without `/v1`
+      // Convenience fallback when an OpenAI-compatible provider exposes `/v1/models` instead of `/models`
       if (
         upstreamRes.status === 404 &&
         providerType === 'openai' &&
@@ -1399,15 +1413,13 @@ export async function startServer() {
       ) {
         const cleanBase = rawBaseUrl.replace(/\/+$/, '');
         const fallbackUrl = `${cleanBase}/v1/models`;
-        const fallbackRes = await fetchWithTimeout(
-          fallbackUrl,
-          {
-            method: 'GET',
-            headers,
-          },
-          20_000,
-          'Provider Models',
-        );
+        const fallbackRes = await safeFetch(fallbackUrl, {
+          method: 'GET',
+          headers,
+          timeoutMs: 20_000,
+          maxBytes: 5 * 1024 * 1024,
+          label: 'Provider Models',
+        });
         if (fallbackRes.ok) {
           upstreamRes = fallbackRes;
         }
@@ -1440,6 +1452,11 @@ export async function startServer() {
       );
       res.json({ models });
     } catch (error) {
+      if (error instanceof SafeFetchError) {
+        console.error(`[api] POST /api/providers/models blocked/failed: ${error.message}`);
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
       const isTimeout = error instanceof UpstreamTimeoutError;
       const message = isTimeout
         ? error.message
@@ -1478,28 +1495,26 @@ export async function startServer() {
 
     try {
       let endpointUsed = tagsUrl;
-      let upstreamRes = await fetchWithTimeout(
-        tagsUrl,
-        {
-          method: 'GET',
-          headers: localHeaders,
-        },
-        5_000,
-        'Local AI Status',
-      );
+      let upstreamRes = await safeFetch(tagsUrl, {
+        method: 'GET',
+        headers: localHeaders,
+        timeoutMs: 5_000,
+        maxBytes: 2 * 1024 * 1024,
+        allowLoopback: true,
+        label: 'Local AI Status',
+      });
 
       // LM Studio serves OpenAI-compatible `/v1/models` rather than Ollama's `/api/tags`
       if (upstreamRes.status === 404) {
         const modelsFallbackUrl = resolveModelsEndpointUrl(rawBaseUrl, 'openai');
-        const fallbackRes = await fetchWithTimeout(
-          modelsFallbackUrl,
-          {
-            method: 'GET',
-            headers: localHeaders,
-          },
-          5_000,
-          'Local AI Models',
-        );
+        const fallbackRes = await safeFetch(modelsFallbackUrl, {
+          method: 'GET',
+          headers: localHeaders,
+          timeoutMs: 5_000,
+          maxBytes: 2 * 1024 * 1024,
+          allowLoopback: true,
+          label: 'Local AI Models',
+        });
         if (fallbackRes.ok) {
           upstreamRes = fallbackRes;
           endpointUsed = modelsFallbackUrl;
@@ -1537,6 +1552,20 @@ export async function startServer() {
         models,
       });
     } catch (error) {
+      if (
+        error instanceof SafeFetchError &&
+        (error.code === 'SSRF_BLOCKED' || error.code === 'INVALID_URL')
+      ) {
+        console.warn(
+          `[api] GET /api/local/status blocked (target=${tagsUrl}): ${error.message}`,
+        );
+        res.status(400).json({
+          ok: false,
+          error: error.message,
+          code: error.code,
+        });
+        return;
+      }
       console.warn(
         `[api] GET /api/local/status failed (target=${tagsUrl}): ${describeErrorCause(error)}`,
       );
@@ -1650,9 +1679,26 @@ export async function startServer() {
         typeof body.systemPrompt === 'string' ? body.systemPrompt.trim() : '';
       const images = sanitizeInlineImages(body.images);
       const requestApiKey = extractRequestApiKey(req, body.apiKey);
+      if (
+        requiresCallerKeyForCustomBaseUrl({
+          baseUrl: customBaseUrl,
+          providerOrEnvVar: 'MODAL_API_KEY',
+          requestApiKey,
+        })
+      ) {
+        res.status(400).json({
+          error: API_KEY_REQUIRED_FOR_CUSTOM_BASE_URL_ERROR,
+        });
+        return;
+      }
+      const modalKeySource = getKeySourceLabel(
+        requestApiKey,
+        'MODAL_API_KEY',
+        customBaseUrl,
+      );
 
       console.log(
-        `[api] POST ${req.path} received (provider=modal, model=${resolvedModalModel}, baseUrl=${customBaseUrl}, auth=${requestApiKey ? 'bearer' : 'none'}, timeoutMs=${MODAL_REQUEST_TIMEOUT_MS}, images=${images.length}, promptChars=${promptText.length})`,
+        `[api] POST ${req.path} received (provider=modal, model=${resolvedModalModel}, baseUrl=${customBaseUrl}, keySource=${modalKeySource}, timeoutMs=${MODAL_REQUEST_TIMEOUT_MS}, images=${images.length}, promptChars=${promptText.length})`,
       );
 
       try {
@@ -1711,7 +1757,9 @@ export async function startServer() {
     const envVarName = customBaseUrl
       ? customProviderType === 'anthropic'
         ? 'ANTHROPIC_API_KEY'
-        : 'OPENAI_API_KEY'
+        : isKnownDefaultProviderBaseUrl(customBaseUrl, 'OPENROUTER_API_KEY')
+          ? 'OPENROUTER_API_KEY'
+          : 'OPENAI_API_KEY'
       : PROVIDER_ENV_KEYS[providerId] ?? meta.envVarName;
     const resolvedModel = customBaseUrl
       ? rawModel || meta.defaultModel
@@ -1720,14 +1768,29 @@ export async function startServer() {
       typeof body.systemPrompt === 'string' ? body.systemPrompt.trim() : '';
     const images = sanitizeInlineImages(body.images);
     const requestApiKey = extractRequestApiKey(req, body.apiKey);
-    const keySource = getKeySourceLabel(requestApiKey, envVarName);
-    const effectiveKeyForLog = resolveEffectiveApiKey(requestApiKey, envVarName);
-    const keyPrefix = effectiveKeyForLog
-      ? `${effectiveKeyForLog.slice(0, 4)}...`
-      : 'NONE';
+
+    if (
+      customBaseUrl &&
+      requiresCallerKeyForCustomBaseUrl({
+        baseUrl: customBaseUrl,
+        providerOrEnvVar: envVarName,
+        requestApiKey,
+      })
+    ) {
+      res.status(400).json({
+        error: API_KEY_REQUIRED_FOR_CUSTOM_BASE_URL_ERROR,
+      });
+      return;
+    }
+
+    const keySource = getKeySourceLabel(
+      requestApiKey,
+      envVarName,
+      customBaseUrl || undefined,
+    );
 
     console.log(
-      `[api] POST ${req.path} received (provider=${customBaseUrl ? `custom:${customProviderType}` : providerId}, model=${resolvedModel}, baseUrl=${customBaseUrl || 'default'}, keySource=${keySource}, keyPrefix=${keyPrefix}, images=${images.length}, promptChars=${promptText.length})`,
+      `[api] POST ${req.path} received (provider=${customBaseUrl ? `custom:${customProviderType}` : providerId}, model=${resolvedModel}, baseUrl=${customBaseUrl || 'default'}, keySource=${keySource}, images=${images.length}, promptChars=${promptText.length})`,
     );
 
     if (
@@ -1804,16 +1867,9 @@ export async function startServer() {
     const images = sanitizeInlineImages(body.images);
     const requestApiKey = extractRequestApiKey(req, body.apiKey);
     const keySource = getKeySourceLabel(requestApiKey, 'GEMINI_API_KEY');
-    const effectiveGeminiKey = resolveEffectiveApiKey(
-      requestApiKey,
-      'GEMINI_API_KEY',
-    );
-    const keyPrefix = effectiveGeminiKey
-      ? `${effectiveGeminiKey.slice(0, 4)}...`
-      : 'NONE';
 
     console.log(
-      `[api] POST /api/gemini/generate received (model=${resolvedModel}, keySource=${keySource}, keyPrefix=${keyPrefix}, images=${images.length})`,
+      `[api] POST /api/gemini/generate received (model=${resolvedModel}, keySource=${keySource}, images=${images.length})`,
     );
 
     if (keySource === 'none') {
@@ -2239,37 +2295,32 @@ export async function startServer() {
         const b64Payload = dataUrlMatch[2].replace(/\s+/g, '');
         imageBuffer = Buffer.from(b64Payload, 'base64');
       } else if (isValidHttpUrl(candidate)) {
-        // 2. Public remote HTTP/HTTPS image URL
+        // 2. Public remote HTTP/HTTPS image URL (SSRF-hardened with streaming 25 MB cap)
         console.log(
           `[api] POST /api/osint/image-meta fetching remote URL (${candidate.slice(0, 120)})`,
         );
-        const upstreamRes = await fetchWithTimeout(
-          candidate,
-          {
-            method: 'GET',
-            headers: {
-              Accept: 'image/*,*/*;q=0.8',
-              'User-Agent': 'Trace-OSINT/1.0',
-            },
+        const upstreamRes = await safeFetch(candidate, {
+          method: 'GET',
+          headers: {
+            Accept: 'image/*,*/*;q=0.8',
+            'User-Agent': 'Trace-OSINT/1.0',
           },
-          20_000,
-          'Image Metadata Fetch',
-        );
+          timeoutMs: 20_000,
+          maxBytes: MAX_IMAGE_BYTES,
+          label: 'Image Metadata Fetch',
+        });
         if (!upstreamRes.ok) {
           res.status(upstreamRes.status >= 400 ? upstreamRes.status : 502).json({
             error: `Failed to fetch remote image (HTTP ${upstreamRes.status}).`,
           });
           return;
         }
-        const arrBuf = await upstreamRes.arrayBuffer();
-        if (arrBuf.byteLength > MAX_IMAGE_BYTES) {
-          res.status(413).json({ error: 'Image exceeds maximum size of 25 MB.' });
-          return;
-        }
-        imageBuffer = Buffer.from(arrBuf);
+        imageBuffer = Buffer.from(await upstreamRes.arrayBuffer());
         if (!resolvedFileName) {
           try {
-            const base = path.posix.basename(new URL(candidate).pathname);
+            const base = path.posix.basename(
+              new URL(upstreamRes.url || candidate).pathname,
+            );
             if (base && base !== '/') resolvedFileName = decodeURIComponent(base);
           } catch {
             // ignore URL basename error
@@ -2334,6 +2385,16 @@ export async function startServer() {
         deep,
       });
     } catch (error) {
+      if (error instanceof SafeFetchError) {
+        const status = error.code === 'RESPONSE_TOO_LARGE' ? 413 : error.status;
+        const message =
+          error.code === 'RESPONSE_TOO_LARGE'
+            ? 'Image exceeds maximum size of 25 MB.'
+            : error.message;
+        console.error(`[api] POST /api/osint/image-meta rejected/failed: ${message}`);
+        res.status(status).json({ error: message, code: error.code });
+        return;
+      }
       const isTimeout = error instanceof UpstreamTimeoutError;
       const message = isTimeout
         ? error.message
@@ -3817,15 +3878,6 @@ export async function startServer() {
       customBaseUrl || providerId === 'openai'
         ? 'OPENAI_API_KEY'
         : 'GEMINI_API_KEY';
-    const keySource = getKeySourceLabel(requestApiKey, envVarName);
-    const effectiveKeyForLog = resolveEffectiveApiKey(requestApiKey, envVarName);
-    const keyPrefix = effectiveKeyForLog
-      ? `${effectiveKeyForLog.slice(0, 4)}...`
-      : 'NONE';
-
-    console.log(
-      `[api] POST /api/image/generate received (provider=${customBaseUrl ? `custom:${customProviderType}` : providerId}, baseUrl=${customBaseUrl || 'default'}, keySource=${keySource}, keyPrefix=${keyPrefix}, refImages=${inlineImages.length}, promptChars=${rawPrompt.length})`,
-    );
 
     if (customBaseUrl && customProviderType === 'anthropic') {
       res.status(400).json({
@@ -3835,9 +3887,37 @@ export async function startServer() {
       return;
     }
 
+    if (
+      customBaseUrl &&
+      requiresCallerKeyForCustomBaseUrl({
+        baseUrl: customBaseUrl,
+        providerOrEnvVar: envVarName,
+        requestApiKey,
+      })
+    ) {
+      res.status(400).json({
+        error: API_KEY_REQUIRED_FOR_CUSTOM_BASE_URL_ERROR,
+      });
+      return;
+    }
+
+    const keySource = getKeySourceLabel(
+      requestApiKey,
+      envVarName,
+      customBaseUrl || undefined,
+    );
+
+    console.log(
+      `[api] POST /api/image/generate received (provider=${customBaseUrl ? `custom:${customProviderType}` : providerId}, baseUrl=${customBaseUrl || 'default'}, keySource=${keySource}, refImages=${inlineImages.length}, promptChars=${rawPrompt.length})`,
+    );
+
     if (providerId === 'openai' || (customBaseUrl && customProviderType === 'openai')) {
       const openAiKey =
-        resolveEffectiveApiKey(requestApiKey, 'OPENAI_API_KEY') || '';
+        resolveEffectiveApiKey(
+          requestApiKey,
+          'OPENAI_API_KEY',
+          customBaseUrl || undefined,
+        ) || '';
       if (!openAiKey && !(customBaseUrl && isLocalLoopbackUrl(customBaseUrl))) {
         console.error('[api] POST /api/image/generate rejected (401 MISSING_API_KEY for openai)');
         res.status(401).json({

@@ -1,4 +1,49 @@
+import DOMPurify from 'dompurify';
 import { marked } from 'marked';
+
+export const REPORT_DOMPURIFY_CONFIG = {
+  USE_PROFILES: { html: true },
+  FORBID_TAGS: [
+    'script',
+    'style',
+    'iframe',
+    'object',
+    'embed',
+    'form',
+    'input',
+    'button',
+  ],
+  FORBID_ATTR: ['style', 'srcset', 'formaction', 'onerror', 'onload'],
+};
+
+let cachedWindow: unknown = null;
+let cachedPurifier: { sanitize: (dirty: string, cfg?: object) => string } | null =
+  null;
+
+function getDomPurifyInstance(): {
+  sanitize: (dirty: string, cfg?: object) => string;
+} {
+  if (typeof DOMPurify?.sanitize === 'function') {
+    return DOMPurify as unknown as {
+      sanitize: (dirty: string, cfg?: object) => string;
+    };
+  }
+  const win = typeof globalThis !== 'undefined' ? (globalThis as { window?: unknown }).window : undefined;
+  if (win && typeof DOMPurify === 'function') {
+    if (cachedWindow !== win || !cachedPurifier) {
+      cachedPurifier = (
+        DOMPurify as unknown as (
+          w: unknown,
+        ) => { sanitize: (dirty: string, cfg?: object) => string }
+      )(win);
+      cachedWindow = win;
+    }
+    return cachedPurifier;
+  }
+  throw new Error(
+    'DOMPurify requires a browser/DOM window to sanitize untrusted HTML safely.',
+  );
+}
 
 export interface PdfPageSlice {
   pageIndex: number;
@@ -24,17 +69,11 @@ export function buildPdfFilename(date = new Date()): string {
 }
 
 /**
- * Strips executable markup (<script>, <iframe>, inline event handlers, javascript: URLs)
- * before rendering untrusted OSINT report content into a hidden DOM container.
+ * Sanitizes untrusted OSINT report HTML with DOMPurify before inserting into the DOM.
  */
 export function sanitizeReportHtml(rawHtml: string): string {
-  return rawHtml
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
-    .replace(/<(iframe|object|embed|form)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<(iframe|object|embed)\b[^>]*\/?>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, '$1="#"');
+  const purifier = getDomPurifyInstance();
+  return purifier.sanitize(rawHtml ?? '', REPORT_DOMPURIFY_CONFIG);
 }
 
 /**
