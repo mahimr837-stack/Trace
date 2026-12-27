@@ -143,6 +143,23 @@ describe('bikroyScraper cheerio parsing & error handling', () => {
         err.status === 504 &&
         err.code === 'BIKROY_TIMEOUT',
     );
+
+    for (const status of [403, 200]) {
+      await assert.rejects(
+        () =>
+          runBikroySearch({
+            query: 'iphone',
+            axiosGet: async () => ({
+              status,
+              data: '<!DOCTYPE html><html><head><title>Just a moment...</title></head></html>',
+            }),
+          }),
+        (err: unknown) =>
+          err instanceof BikroySearchError &&
+          err.status === 403 &&
+          err.code === 'WAF_BLOCKED',
+      );
+    }
   });
 });
 

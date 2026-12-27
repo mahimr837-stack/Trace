@@ -251,6 +251,38 @@ describe('runDuckDuckGoSearch & runBackendWebSearch', () => {
     );
   });
 
+  it('throws 503 SEARCH_BLOCKED on HTTP 202, 403, or CAPTCHA HTML body', async () => {
+    for (const status of [202, 403]) {
+      await assert.rejects(
+        () =>
+          runDuckDuckGoSearch({
+            query: 'blocked test',
+            fetchImpl: async () => new Response('<html>challenge</html>', { status }),
+          }),
+        (err: unknown) =>
+          err instanceof WebSearchError &&
+          err.status === 503 &&
+          err.code === 'SEARCH_BLOCKED',
+      );
+    }
+
+    await assert.rejects(
+      () =>
+        runDuckDuckGoSearch({
+          query: 'captcha test',
+          fetchImpl: async () =>
+            new Response(
+              '<html><body>Unfortunately, bots use DuckDuckGo too. Complete the CAPTCHA.</body></html>',
+              { status: 200 },
+            ),
+        }),
+      (err: unknown) =>
+        err instanceof WebSearchError &&
+        err.status === 503 &&
+        err.code === 'SEARCH_BLOCKED',
+    );
+  });
+
   it('POSTs { query } to /api/osint/search via runBackendWebSearch', async () => {
     let capturedMethod = '';
     let capturedPath = '';

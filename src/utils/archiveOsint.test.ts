@@ -129,6 +129,7 @@ describe('runWaybackArchiveRecon & buildArchiveHistoryPrompt', () => {
         runWaybackArchiveRecon({
           domain: 'example.com',
           timeoutMs: 1000,
+          retryDelayMs: 0,
           fetchImpl: abortFetch,
         }),
       (err: unknown) =>
@@ -136,6 +137,54 @@ describe('runWaybackArchiveRecon & buildArchiveHistoryPrompt', () => {
         err.status === 504 &&
         err.code === 'UPSTREAM_TIMEOUT',
     );
+
+    // Retry once on HTTP 504 and succeed on 2nd attempt
+    let calls504 = 0;
+    const retry504Fetch: typeof fetch = async () => {
+      calls504 += 1;
+      if (calls504 === 1) {
+        return new Response('Gateway Timeout', { status: 504 });
+      }
+      return new Response(
+        JSON.stringify([
+          ['timestamp', 'original', 'statuscode', 'mimetype'],
+          ['20200101120000', 'https://example.com/v2', '200', 'text/html'],
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+    const recovered504 = await runWaybackArchiveRecon({
+      domain: 'example.com',
+      retryDelayMs: 0,
+      fetchImpl: retry504Fetch,
+    });
+    assert.equal(calls504, 2);
+    assert.equal(recovered504.totalUniqueUrls, 1);
+
+    // Retry once on timeout (AbortError) and succeed on 2nd attempt
+    let callsAbort = 0;
+    const retryAbortFetch: typeof fetch = async () => {
+      callsAbort += 1;
+      if (callsAbort === 1) {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        throw err;
+      }
+      return new Response(
+        JSON.stringify([
+          ['timestamp', 'original', 'statuscode', 'mimetype'],
+          ['20210101120000', 'https://example.com/v3', '200', 'text/html'],
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+    const recoveredAbort = await runWaybackArchiveRecon({
+      domain: 'example.com',
+      retryDelayMs: 0,
+      fetchImpl: retryAbortFetch,
+    });
+    assert.equal(callsAbort, 2);
+    assert.equal(recoveredAbort.totalUniqueUrls, 1);
   });
 
   it('POSTs to /api/osint/archive-recon via runBackendArchiveRecon', async () => {

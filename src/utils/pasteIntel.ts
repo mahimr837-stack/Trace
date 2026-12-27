@@ -338,6 +338,23 @@ export async function runPsbdmpPasteSearch(params: {
         'UPSTREAM_TIMEOUT',
       );
     }
+    const errObj = error as {
+      code?: unknown;
+      message?: unknown;
+      cause?: { code?: unknown; message?: unknown };
+    } | null;
+    const rawCode = String(errObj?.cause?.code ?? errObj?.code ?? '');
+    const rawMsg = `${String(errObj?.message ?? '')} ${String(errObj?.cause?.message ?? '')}`;
+    const isUpstreamDead =
+      /^(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ERR_NAME_NOT_RESOLVED)$/.test(rawCode) ||
+      /ENOTFOUND|getaddrinfo|fetch failed/i.test(rawMsg);
+    if (isUpstreamDead) {
+      throw new PasteIntelError(
+        'Pastebin archive upstream (psbdmp.ws) is unreachable or offline (DNS ENOTFOUND). Configure IntelX or use an alternate paste source.',
+        502,
+        'UPSTREAM_DEAD',
+      );
+    }
     throw new PasteIntelError(
       error instanceof Error ? error.message : 'Pastebin archive search failed.',
       502,

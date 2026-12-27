@@ -316,13 +316,15 @@ export async function runWaybackArchiveRecon(params: {
   domain?: unknown;
   limit?: number;
   timeoutMs?: number;
+  retryDelayMs?: number;
   fetchImpl?: typeof fetch;
 }): Promise<ArchiveReconResult> {
   const {
     url,
     domain,
     limit = 100,
-    timeoutMs = 15_000,
+    timeoutMs = 30_000,
+    retryDelayMs = 1_000,
     fetchImpl = fetch,
   } = params;
 
@@ -332,30 +334,62 @@ export async function runWaybackArchiveRecon(params: {
   }
 
   const cdxUrl = buildArchiveReconCdxUrl(sanitized.target, limit);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-  let res: Response;
-  try {
-    res = await fetchImpl(cdxUrl, {
-      method: 'GET',
-      headers: {
-        'User-Agent': ARCHIVE_USER_AGENT,
-        Accept: 'application/json',
-      },
-      signal: controller.signal,
-    });
-  } catch (error) {
-    const isAbort = error instanceof Error && error.name === 'AbortError';
+  let res: Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      res = await fetchImpl(cdxUrl, {
+        method: 'GET',
+        headers: {
+          'User-Agent': ARCHIVE_USER_AGENT,
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      });
+
+      if (attempt === 0 && res.status === 504) {
+        try {
+          await res.body?.cancel();
+        } catch {
+          // ignore cancel error
+        }
+        clearTimeout(timer);
+        if (retryDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+        }
+        continue;
+      }
+      break;
+    } catch (error) {
+      const isAbort = error instanceof Error && error.name === 'AbortError';
+      if (attempt === 0 && isAbort) {
+        clearTimeout(timer);
+        if (retryDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+        }
+        continue;
+      }
+      throw new ArchiveReconError(
+        isAbort
+          ? `Wayback Machine CDX API timed out after ${Math.round(timeoutMs / 1000)}s.`
+          : 'Network error contacting Internet Archive Wayback Machine.',
+        504,
+        isAbort ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_NETWORK_ERROR',
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (!res) {
     throw new ArchiveReconError(
-      isAbort
-        ? `Wayback Machine CDX API timed out after ${Math.round(timeoutMs / 1000)}s.`
-        : 'Network error contacting Internet Archive Wayback Machine.',
+      `Wayback Machine CDX API timed out after ${Math.round(timeoutMs / 1000)}s.`,
       504,
-      isAbort ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_NETWORK_ERROR',
+      'UPSTREAM_TIMEOUT',
     );
-  } finally {
-    clearTimeout(timer);
   }
 
   const rawText = await res.text().catch(() => '');

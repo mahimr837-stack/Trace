@@ -135,6 +135,13 @@ export type BikroyAxiosGetFn = (
   },
 ) => Promise<BikroyAxiosLikeResponse>;
 
+export function isBikroyCloudflareChallengeHtml(html: string): boolean {
+  if (!html) return false;
+  return /just a moment\.\.\.|cf-browser-verification|cf-turnstile|cdn-cgi\/challenge-platform|attention required!\s*\|\s*cloudflare|verify you are human/i.test(
+    html,
+  );
+}
+
 export async function runBikroySearch(params: {
   query: string;
   limit?: number;
@@ -184,6 +191,16 @@ export async function runBikroySearch(params: {
     );
   }
 
+  const html = typeof response.data === 'string' ? response.data : '';
+
+  if (isBikroyCloudflareChallengeHtml(html)) {
+    throw new BikroySearchError(
+      'Bikroy blocked the automated request with a Cloudflare WAF challenge (HTTP 403).',
+      403,
+      'WAF_BLOCKED',
+    );
+  }
+
   if (response.status === 403) {
     throw new BikroySearchError(
       'Bikroy blocked the automated request (HTTP 403 / WAF). Try again later or refine the query.',
@@ -212,6 +229,5 @@ export async function runBikroySearch(params: {
     );
   }
 
-  const html = typeof response.data === 'string' ? response.data : '';
   return parseBikroyListingsHtml(html, limit);
 }

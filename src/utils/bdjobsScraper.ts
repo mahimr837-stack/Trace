@@ -232,15 +232,11 @@ export async function runBdjobsSearch(params: {
     );
   }
 
-  if (response.status === 404) {
-    return [];
-  }
-
-  if (response.status < 200 || response.status >= 300) {
+  if (response.status === 404 || response.status < 200 || response.status >= 300) {
     throw new BdjobsSearchError(
-      `BDJobs returned HTTP ${response.status}.`,
+      `BDJobs upstream search endpoint returned HTTP ${response.status} (endpoint moved or unavailable).`,
       502,
-      'BDJOBS_UPSTREAM_ERROR',
+      'UPSTREAM_MOVED',
     );
   }
 

@@ -3028,7 +3028,7 @@ export async function startServer() {
       const result = await runWaybackArchiveRecon({
         domain: sanitized.target,
         limit: 100,
-        timeoutMs: 15_000,
+        timeoutMs: 30_000,
       });
       console.log(
         `[api] POST /api/osint/archive-recon succeeded (target=${result.target}, uniqueUrls=${result.totalUniqueUrls})`,

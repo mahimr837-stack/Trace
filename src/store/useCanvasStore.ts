@@ -3220,7 +3220,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     });
 
     if (pendingGeoFromOverpassId) {
-      void get().runGeoIntelForNode(pendingGeoFromOverpassId);
+      void get().runGeoLocateForNode(pendingGeoFromOverpassId);
     }
 
     if (pendingTelegramGlobalPipeTargetId) {
@@ -5646,7 +5646,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
           observation: 'RETRIEVED',
           confidence: 'HIGH',
           source:
-            network === 'btc' ? 'Bitcoin Mempool Explorer' : 'Ethereum RPC / Blockscout',
+            network === 'bitcoin' ? 'Bitcoin Mempool Explorer' : 'Ethereum RPC / Blockscout',
         },
       });
 

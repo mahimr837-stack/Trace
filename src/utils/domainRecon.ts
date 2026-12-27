@@ -258,59 +258,85 @@ export function parseCrtShSubdomains(
 export async function fetchCrtShSubdomains(params: {
   domain: string;
   timeoutMs?: number;
+  retryDelayMs?: number;
   fetchImpl?: typeof fetch;
 }): Promise<{ subdomains: string[]; warning?: string }> {
-  const { domain, timeoutMs = 10_000, fetchImpl = fetch } = params;
+  const {
+    domain,
+    timeoutMs = 10_000,
+    retryDelayMs = 2_000,
+    fetchImpl = fetch,
+  } = params;
   const url = `https://crt.sh/?q=${encodeURIComponent(`%.${domain}`)}&output=json`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-  try {
-    const res = await fetchImpl(url, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': 'TraceOSINT/1.0 (+https://github.com/mahimr837-stack/Trace)',
-      },
-      signal: controller.signal,
-    });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-    if (!res.ok) {
-      return {
-        subdomains: [],
-        warning: `Certificate Transparency lookup (crt.sh) returned HTTP ${res.status}.`,
-      };
-    }
-
-    const rawText = await res.text();
-    if (!rawText.trim()) {
-      return { subdomains: [] };
-    }
-
-    let parsed: unknown;
     try {
-      parsed = JSON.parse(rawText);
-    } catch {
+      const res = await fetchImpl(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'TraceOSINT/1.0 (+https://github.com/mahimr837-stack/Trace)',
+        },
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        if (attempt === 0 && (res.status === 404 || res.status >= 500)) {
+          try {
+            await res.body?.cancel();
+          } catch {
+            // ignore cancel error
+          }
+          clearTimeout(timer);
+          if (retryDelayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+          }
+          continue;
+        }
+        return {
+          subdomains: [],
+          warning: `Certificate Transparency lookup (crt.sh) returned HTTP ${res.status}.`,
+        };
+      }
+
+      const rawText = await res.text();
+      if (!rawText.trim()) {
+        return { subdomains: [] };
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        return {
+          subdomains: [],
+          warning: 'Certificate Transparency lookup (crt.sh) returned non-JSON output.',
+        };
+      }
+
+      return {
+        subdomains: parseCrtShSubdomains(parsed, domain),
+      };
+    } catch (error) {
+      const isAbort = error instanceof Error && error.name === 'AbortError';
       return {
         subdomains: [],
-        warning: 'Certificate Transparency lookup (crt.sh) returned non-JSON output.',
+        warning: isAbort
+          ? `Certificate Transparency lookup (crt.sh) timed out after ${Math.round(timeoutMs / 1000)}s.`
+          : 'Certificate Transparency lookup (crt.sh) failed.',
       };
+    } finally {
+      clearTimeout(timer);
     }
-
-    return {
-      subdomains: parseCrtShSubdomains(parsed, domain),
-    };
-  } catch (error) {
-    const isAbort = error instanceof Error && error.name === 'AbortError';
-    return {
-      subdomains: [],
-      warning: isAbort
-        ? `Certificate Transparency lookup (crt.sh) timed out after ${Math.round(timeoutMs / 1000)}s.`
-        : 'Certificate Transparency lookup (crt.sh) failed.',
-    };
-  } finally {
-    clearTimeout(timer);
   }
+
+  return {
+    subdomains: [],
+    warning: 'Certificate Transparency lookup (crt.sh) failed.',
+  };
 }
 
 export async function runDomainRecon(params: {
@@ -319,6 +345,7 @@ export async function runDomainRecon(params: {
   fetchImpl?: typeof fetch;
   dnsTimeoutMs?: number;
   crtTimeoutMs?: number;
+  crtRetryDelayMs?: number;
 }): Promise<DomainReconResult> {
   const sanitized = sanitizeDomainInput(params.domain);
   if (!sanitized.valid) {
@@ -334,6 +361,7 @@ export async function runDomainRecon(params: {
     fetchCrtShSubdomains({
       domain: sanitized.normalized,
       timeoutMs: params.crtTimeoutMs ?? 10_000,
+      retryDelayMs: params.crtRetryDelayMs,
       fetchImpl: params.fetchImpl ?? fetch,
     }),
   ]);

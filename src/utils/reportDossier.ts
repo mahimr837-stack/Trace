@@ -131,29 +131,46 @@ function summarizeNodeForDossier(
         },
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
-    case 'ipIntel':
+    case 'ipIntel': {
+      const r = node.data.lastResult;
+      const legacy = r as
+        | (typeof r & {
+            country?: string | null;
+            region?: string | null;
+            city?: string | null;
+            isp?: string | null;
+            org?: string | null;
+            asn?: string | null;
+            mobile?: boolean;
+            proxy?: boolean;
+            hosting?: boolean;
+            rdap?: unknown;
+          })
+        | null
+        | undefined;
       return {
         ...base,
         vector: 'Network / IP',
-        inputs: { ip: node.data.lastResult?.ip || node.data.ipInput },
-        results: node.data.lastResult
+        inputs: { ip: r?.ip || node.data.ipInput },
+        results: r
           ? {
-              country: node.data.lastResult.country,
-              region: node.data.lastResult.region,
-              city: node.data.lastResult.city,
-              isp: node.data.lastResult.isp,
-              org: node.data.lastResult.org,
-              asn: node.data.lastResult.asn,
+              country: r.geolocation?.country ?? legacy?.country ?? null,
+              region: r.geolocation?.region ?? legacy?.region ?? null,
+              city: r.geolocation?.city ?? legacy?.city ?? null,
+              isp: r.network?.isp ?? legacy?.isp ?? null,
+              org: r.network?.org ?? legacy?.org ?? null,
+              asn: r.network?.asn ?? legacy?.asn ?? null,
               flags: {
-                mobile: node.data.lastResult.mobile,
-                proxy: node.data.lastResult.proxy,
-                hosting: node.data.lastResult.hosting,
+                mobile: r.network?.mobile ?? legacy?.mobile,
+                proxy: r.network?.proxy ?? legacy?.proxy,
+                hosting: r.network?.hosting ?? legacy?.hosting,
               },
-              rdap: node.data.lastResult.rdap,
+              rdap: r.registration ?? legacy?.rdap,
             }
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    }
     case 'identity':
       return {
         ...base,
@@ -210,22 +227,31 @@ function summarizeNodeForDossier(
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
-    case 'web':
+    case 'web': {
+      const r = node.data.lastResult;
+      const legacy = r as
+        | (typeof r & {
+            title?: string | null;
+            description?: string | null;
+          })
+        | null
+        | undefined;
       return {
         ...base,
         vector: 'Web Stack',
-        inputs: { url: node.data.lastResult?.url || node.data.urlInput },
-        results: node.data.lastResult
+        inputs: { url: r?.url || node.data.urlInput },
+        results: r
           ? {
-              status: node.data.lastResult.status,
-              title: node.data.lastResult.title,
-              description: node.data.lastResult.description,
-              technologies: node.data.lastResult.technologies,
-              headers: node.data.lastResult.headers,
+              status: r.status,
+              title: r.meta?.title ?? legacy?.title ?? null,
+              description: r.meta?.description ?? legacy?.description ?? null,
+              technologies: r.technologies,
+              headers: r.headers,
             }
           : {},
         aiAnalysis: node.data.aiAnalysis ?? null,
       };
+    }
     case 'phone':
       return {
         ...base,

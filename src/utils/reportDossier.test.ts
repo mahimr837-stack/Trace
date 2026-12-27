@@ -258,6 +258,108 @@ describe('buildReportExecutiveSummaryPrompt & renderDossierMarkdown', () => {
     assert.match(md, /### Host IP \(Network \/ IP\)/);
   });
 
+  it('reads nested IpIntelResult and WebReconResult fields into compiled dossier', () => {
+    const reportNode = createOsintNode({
+      nodeType: 'reportNode',
+      index: 1,
+      existingNodes: [],
+    });
+    const ipNode: OsintNode = {
+      id: 'ip-nested',
+      type: 'ipIntelNode',
+      position: { x: 0, y: 0 },
+      data: {
+        kind: 'ipIntel',
+        title: 'Nested IP',
+        ipInput: '1.1.1.1',
+        lastResult: {
+          ip: '1.1.1.1',
+          version: 4,
+          geolocation: {
+            country: 'Australia',
+            region: 'Queensland',
+            city: 'Brisbane',
+            lat: -27.47,
+            lon: 153.02,
+            mapsUrl: null,
+          },
+          network: {
+            isp: 'Cloudflare, Inc.',
+            org: 'Cloudflare DNS',
+            asn: 'AS13335',
+            mobile: false,
+            proxy: false,
+            hosting: true,
+          },
+          registration: {
+            networkName: 'APNIC-LABS',
+            cidr: '1.1.1.0/24',
+            registrationDate: '2011-08-11',
+            abuseContact: 'abuse@apnic.net',
+          },
+          warnings: [],
+        },
+        aiAnalysis: null,
+      },
+    };
+    const webNode: OsintNode = {
+      id: 'web-nested',
+      type: 'webNode',
+      position: { x: 0, y: 200 },
+      data: {
+        kind: 'web',
+        title: 'Target Web',
+        urlInput: 'https://example.com',
+        lastResult: {
+          url: 'https://example.com',
+          status: 200,
+          headers: {},
+          technologies: [{ name: 'Nginx', category: 'Server' }],
+          meta: {
+            title: 'Example Portal',
+            description: 'Main landing page',
+          },
+        },
+        aiAnalysis: null,
+      },
+    };
+
+    const dossier = compileReportDossier({
+      reportNodeId: reportNode.id,
+      reportTitle: 'Nested Fields Dossier',
+      nodes: [reportNode, ipNode, webNode],
+      edges: [
+        {
+          id: 'e-ip',
+          source: ipNode.id,
+          target: reportNode.id,
+          sourceHandle: HANDLE_IDS.IP_INTEL_OUT,
+          targetHandle: HANDLE_IDS.REPORT_IN,
+        },
+        {
+          id: 'e-web',
+          source: webNode.id,
+          target: reportNode.id,
+          sourceHandle: HANDLE_IDS.WEB_OUT,
+          targetHandle: HANDLE_IDS.REPORT_IN,
+        },
+      ],
+      generatedAt: '2026-12-27T00:00:00.000Z',
+    });
+
+    const ipSection = dossier.sources.find((s) => s.vector === 'Network / IP');
+    assert.ok(ipSection);
+    assert.equal(ipSection.results.country, 'Australia');
+    assert.equal(ipSection.results.city, 'Brisbane');
+    assert.equal(ipSection.results.org, 'Cloudflare DNS');
+    assert.equal(ipSection.results.isp, 'Cloudflare, Inc.');
+
+    const webSection = dossier.sources.find((s) => s.vector === 'Web Stack');
+    assert.ok(webSection);
+    assert.equal(webSection.results.title, 'Example Portal');
+    assert.equal(webSection.results.description, 'Main landing page');
+  });
+
   it('builds sanitized export filenames for Markdown and JSON', () => {
     const d = new Date('2026-12-01T20:00:00.000Z');
     assert.equal(

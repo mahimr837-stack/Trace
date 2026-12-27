@@ -358,4 +358,70 @@ describe('MapperNode graph connections', () => {
       assert.equal(ok, true, `Expected ${nodeType} to connect to MAPPER_IN`);
     }
   });
+
+  it('extracts nested IpIntelResult geolocation/network fields and WebReconResult technologies', () => {
+    const nestedIpNode: OsintNode = {
+      id: 'ip-nested',
+      type: 'ipIntelNode',
+      position: { x: 0, y: 0 },
+      data: {
+        kind: 'ipIntel',
+        title: 'Nested IP',
+        ipInput: '1.1.1.1',
+        lastResult: {
+          ip: '1.1.1.1',
+          version: 4,
+          geolocation: {
+            country: 'Australia',
+            region: 'Queensland',
+            city: 'Brisbane',
+            lat: -27.47,
+            lon: 153.02,
+            mapsUrl: null,
+          },
+          network: {
+            isp: 'Cloudflare, Inc.',
+            org: 'APNIC and Cloudflare DNS Resolver project',
+            asn: 'AS13335',
+            mobile: false,
+            proxy: false,
+            hosting: true,
+          },
+          registration: {
+            networkName: 'APNIC-LABS',
+            cidr: '1.1.1.0/24',
+            registrationDate: null,
+            abuseContact: null,
+          },
+          warnings: [],
+        },
+      },
+    };
+
+    const webNode: OsintNode = {
+      id: 'web-nested',
+      type: 'webNode',
+      position: { x: 200, y: 0 },
+      data: {
+        kind: 'web',
+        title: 'Web Recon',
+        urlInput: 'https://example.com',
+        lastResult: {
+          url: 'https://example.com',
+          status: 200,
+          headers: {},
+          technologies: [{ name: 'Cloudflare', category: 'CDN' }],
+          meta: { title: 'Example Domain', description: 'Nested desc' },
+        },
+      },
+    };
+
+    const diagram = generateMermaidGraph([nestedIpNode, webNode]);
+    assert.ok(diagram.includes('APNIC and Cloudflare DNS Resolver project'));
+    assert.ok(diagram.includes('Brisbane, Australia'));
+    assert.ok(diagram.includes('Cloudflare'));
+    assert.ok(diagram.includes('-->|hosted by|'));
+    assert.ok(diagram.includes('-->|located in|'));
+    assert.ok(diagram.includes('-->|runs|'));
+  });
 });

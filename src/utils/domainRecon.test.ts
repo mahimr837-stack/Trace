@@ -169,6 +169,47 @@ describe('fetchCrtShSubdomains', () => {
     assert.deepEqual(rlRes.subdomains, []);
     assert.ok(rlRes.warning?.includes('HTTP 429'));
   });
+
+  it('retries once on HTTP 404 and HTTP 503 before returning subdomains or warning', async () => {
+    let calls404 = 0;
+    const retry404Fetch: typeof fetch = async () => {
+      calls404 += 1;
+      if (calls404 === 1) {
+        return new Response('Not Found', { status: 404 });
+      }
+      return new Response(
+        JSON.stringify([{ name_value: 'api.example.com' }]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+    const res404 = await fetchCrtShSubdomains({
+      domain: 'example.com',
+      retryDelayMs: 0,
+      fetchImpl: retry404Fetch,
+    });
+    assert.equal(calls404, 2);
+    assert.deepEqual(res404.subdomains, ['api.example.com']);
+    assert.equal(res404.warning, undefined);
+
+    let calls503 = 0;
+    const retry503Fetch: typeof fetch = async () => {
+      calls503 += 1;
+      if (calls503 === 1) {
+        return new Response('Service Unavailable', { status: 503 });
+      }
+      return new Response(
+        JSON.stringify([{ name_value: 'dev.example.com' }]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+    const res503 = await fetchCrtShSubdomains({
+      domain: 'example.com',
+      retryDelayMs: 0,
+      fetchImpl: retry503Fetch,
+    });
+    assert.equal(calls503, 2);
+    assert.deepEqual(res503.subdomains, ['dev.example.com']);
+  });
 });
 
 describe('runDomainRecon', () => {

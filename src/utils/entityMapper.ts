@@ -263,19 +263,32 @@ function extractNodeEntities(node: Node): ExtractedNodeEntities | null {
         category: 'IP',
         value: ip || title,
       };
-      if (data.lastResult?.org || data.lastResult?.isp) {
+      const legacy = data.lastResult as
+        | (typeof data.lastResult & {
+            org?: string | null;
+            isp?: string | null;
+            city?: string | null;
+            country?: string | null;
+          })
+        | undefined;
+      const orgOrIsp =
+        data.lastResult?.network?.org ||
+        data.lastResult?.network?.isp ||
+        legacy?.org ||
+        legacy?.isp;
+      if (orgOrIsp) {
         relations.push({
           edgeLabel: 'hosted by',
           target: {
             category: 'Org',
-            value: data.lastResult.org || data.lastResult.isp,
+            value: orgOrIsp,
           },
         });
       }
-      if (data.lastResult?.city || data.lastResult?.country) {
-        const loc = [data.lastResult.city, data.lastResult.country]
-          .filter(Boolean)
-          .join(', ');
+      const city = data.lastResult?.geolocation?.city || legacy?.city;
+      const country = data.lastResult?.geolocation?.country || legacy?.country;
+      if (city || country) {
+        const loc = [city, country].filter(Boolean).join(', ');
         if (loc) {
           relations.push({
             edgeLabel: 'located in',
@@ -572,10 +585,14 @@ function extractNodeEntities(node: Node): ExtractedNodeEntities | null {
         ? { category: 'Domain', value: host }
         : { category: 'URL', value: url || title };
       for (const tech of (data.lastResult?.technologies ?? []).slice(0, 3)) {
-        relations.push({
-          edgeLabel: 'runs',
-          target: { category: 'Asset', value: tech },
-        });
+        const techName =
+          typeof tech === 'string' ? tech : tech?.name ?? '';
+        if (techName) {
+          relations.push({
+            edgeLabel: 'runs',
+            target: { category: 'Asset', value: techName },
+          });
+        }
       }
       return { primary, relations };
     }

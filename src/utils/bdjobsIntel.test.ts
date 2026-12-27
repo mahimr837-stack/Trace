@@ -159,6 +159,30 @@ describe('bdjobsScraper cheerio parsing & WAF/timeout handling', () => {
         err.status === 504 &&
         err.code === 'BDJOBS_TIMEOUT',
     );
+
+    await assert.rejects(
+      () =>
+        runBdjobsSearch({
+          query: 'bKash',
+          axiosGet: async () => ({ status: 404, data: 'Not Found' }),
+        }),
+      (err: unknown) =>
+        err instanceof BdjobsSearchError &&
+        err.status === 502 &&
+        err.code === 'UPSTREAM_MOVED',
+    );
+
+    await assert.rejects(
+      () =>
+        runBdjobsSearch({
+          query: 'bKash',
+          axiosGet: async () => ({ status: 500, data: 'Server Error' }),
+        }),
+      (err: unknown) =>
+        err instanceof BdjobsSearchError &&
+        err.status === 502 &&
+        err.code === 'UPSTREAM_MOVED',
+    );
   });
 });
 

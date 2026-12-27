@@ -169,6 +169,26 @@ describe('runPsbdmpPasteSearch, buildPasteLeakPrompt & runBackendPasteSearch', (
         return true;
       },
     );
+
+    const dnsDeadFetch: typeof fetch = async () => {
+      const err = new TypeError('fetch failed');
+      (err as TypeError & { cause?: unknown }).cause = Object.assign(
+        new Error('getaddrinfo ENOTFOUND psbdmp.ws'),
+        { code: 'ENOTFOUND' },
+      );
+      throw err;
+    };
+    await assert.rejects(
+      () =>
+        runPsbdmpPasteSearch({
+          query: 'dead.example.org',
+          fetchImpl: dnsDeadFetch,
+        }),
+      (err: unknown) =>
+        err instanceof PasteIntelError &&
+        err.status === 502 &&
+        err.code === 'UPSTREAM_DEAD',
+    );
   });
 
   it('embeds exact leak analysis prompt and POSTs { query } to /api/osint/paste-search', async () => {

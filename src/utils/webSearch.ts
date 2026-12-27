@@ -280,6 +280,13 @@ export function extractDomainFromSearchUrl(rawUrl: string): string | null {
   }
 }
 
+export function isDuckDuckGoBlockedHtml(html: string): boolean {
+  if (!html) return false;
+  return /captcha|anomaly-modal|unfortunately,\s*bots|bots use duckduckgo|challenge-form|verify you are human|cc=botnet/i.test(
+    html,
+  );
+}
+
 export async function runDuckDuckGoSearch(params: {
   query: string;
   timeoutMs?: number;
@@ -311,6 +318,15 @@ export async function runDuckDuckGoSearch(params: {
       signal: controller.signal,
     });
 
+    // Check 202/403 before !response.ok because HTTP 202 has response.ok === true
+    if (response.status === 202 || response.status === 403) {
+      throw new WebSearchError(
+        `DuckDuckGo blocked the automated search request (HTTP ${response.status} / anti-bot challenge).`,
+        503,
+        'SEARCH_BLOCKED',
+      );
+    }
+
     if (!response.ok) {
       if (response.status === 429) {
         throw new WebSearchError(
@@ -327,6 +343,14 @@ export async function runDuckDuckGoSearch(params: {
     }
 
     const html = await response.text();
+    if (isDuckDuckGoBlockedHtml(html)) {
+      throw new WebSearchError(
+        'DuckDuckGo returned a CAPTCHA / anti-bot challenge.',
+        503,
+        'SEARCH_BLOCKED',
+      );
+    }
+
     if (!html.trim()) {
       return [];
     }
